@@ -1871,9 +1871,10 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const only = typeof args?.tool === "string" && args.tool.trim() ? args.tool.trim() : undefined;
       const list = await observePorts(only);
       if (!list.length) return { tools: [], note: only ? "这个工具没有观测记录。" : "还没有观测记录。跑过几次工具之后这里才有东西。" };
-      const counted = { fields: 0, text: 0, empty: 0 };
+      const counted: Record<ObservedKind, number> = { fields: 0, text: 0, empty: 0, unknown: 0 };
       for (const item of list) counted[item.kind] += 1;
-      const summary = `${list.length} 个工具有形状：${counted.fields} 个有字段口，${counted.text} 个是整段文本口，${counted.empty} 个空返回。`;
+      const summary = `${list.length} 个工具有形状：${counted.fields} 个有字段口，${counted.text} 个是整段文本口，${counted.empty} 个空返回` +
+        (counted.unknown ? `，${counted.unknown} 个只有空回执看不出结构。` : "。");
       return { tools: list, summary };
     },
   });
@@ -2235,7 +2236,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
               if (i > 0) attempts.push({ value: shown, status: "ok", elapsedMs });
               break;
             }
-            const output = raw && record(raw) && Object.hasOwn(raw, "result") ? raw.result : raw;
+            // 临时工具把「给下一步接的回执」放在 receipt 里，result 只是给人读的那段。优先取回执。
+            const output = raw && record(raw) && Object.hasOwn(raw, "receipt") ? (raw as any).receipt
+              : raw && record(raw) && Object.hasOwn(raw, "result") ? raw.result : raw;
             // 工具把业务失败包成 {status:"error"} 返回，宿主 ok 仍为 true；这里按业务状态判失败。
             const business = output && record(output) && (output as any).status === "error" ? (output as any).error : null;
             const smelled = business ?? smellBusinessFailure(output);
