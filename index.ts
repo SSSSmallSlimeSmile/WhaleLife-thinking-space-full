@@ -1287,7 +1287,7 @@ const catalogByName = async () => {
     try { parseValue(""); } catch { /* 截断的尾巴不追 */ }
     return ports;
   }
-  type ObservedKind = "fields" | "text" | "empty";
+  type ObservedKind = "fields" | "text" | "empty" | "unknown";
   type ObservedTool = {
     tool: string; calls: number; shapes: number;
     ports: { path: string; type: string }[];
@@ -1298,22 +1298,29 @@ const catalogByName = async () => {
   };
   async function observePorts(tool?: string): Promise<ObservedTool[]> {
     const calls = await readCalls();
-    const map = new Map<string, { calls: number; shapes: Map<string, number> }>();
+    // "null"/"-" 只是这一回没拿到结果（临时调用只留空回执），不能当成"返回是空的"。
+    const map = new Map<string, { calls: number; shapes: Map<string, number>; blank: number }>();
     for (const item of calls) {
       if (!item.shape) continue;
-      const row = map.get(item.name) ?? { calls: 0, shapes: new Map<string, number>() };
+      const row = map.get(item.name) ?? { calls: 0, shapes: new Map<string, number>(), blank: 0 };
       row.calls += 1;
-      row.shapes.set(item.shape, (row.shapes.get(item.shape) ?? 0) + 1);
+      if (item.shape === "null" || item.shape === "-") row.blank += 1;
+      else row.shapes.set(item.shape, (row.shapes.get(item.shape) ?? 0) + 1);
       map.set(item.name, row);
     }
     const list: ObservedTool[] = [];
     for (const [name, row] of map) {
       if (tool && name !== tool) continue;
       const ranked = [...row.shapes.entries()].sort((a, b) => b[1] - a[1]);
+      if (!ranked.length) {
+        list.push({ tool: name, calls: row.calls, shapes: 0, ports: [], trusted: false, kind: "unknown",
+          note: `记录里只有空回执（${row.blank} 次），看不到返回结构。临时调用要插件给 receipt，或者等一次非临时调用。` });
+        continue;
+      }
       const shape = ranked[0][0];
       const ports = parseShapePorts(shape);
       const kind: ObservedKind =
-        shape === "[]" || shape === "{}" || shape === "null" || shape === "-" ? "empty"
+        shape === "[]" || shape === "{}" ? "empty"
         : shape === "s" ? "text"
         : ports.length ? "fields" : "text";
       const note =
