@@ -1,0 +1,29 @@
+node_modules/
+
+# 本机数据文件，不进仓库；只保留 settings.example.json
+data/config.json
+data/skills.json
+data/calls.json
+data/stats.json
+data/settings.json
+data/failures.json
+data/runs.json
+data/param-defaults.json
+data/local-report.json
+data/backup/
+data/media/
+data/*.json
+data/*.bak*
+
+# 本地留档与备份
+.artifacts/
+
+*.bak-*
+*.bak
+*.bak2-*
+*.bak_*
+index.ts.*
+*.log
+tmp/
+.tmp/
+sub/*/data/

@@ -1,0 +1,6 @@
+id: self-wake
+name: 自我唤醒
+description: 到点自己开一轮：上网看看、记进小本本。不开新工具，不碰主会话。
+version: 0.1.1
+apiVersion: "1.0.0"
+depends: [sessions]
