@@ -2269,14 +2269,99 @@ function clearRemoteBanner(){
   const el=document.querySelector('#remote-update-banner');
   if(el)el.remove();
 }
-function adoptServerSnapshot(snapshot){
-  if(!snapshot||!snapshot.project||!Array.isArray(snapshot.project.flows))return false;
+function snapshotNodeIndex(allFlows){
+  const index=new Map();
+  for(const flow of allFlows||[]){
+    for(const node of flow.nodes||[])index.set(flow.id+'|'+node.id,JSON.stringify(node));
+  }
+  return index;
+}
+function diffNodeIds(before,allFlows){
+  const changed=new Map();
+  for(const flow of allFlows||[]){
+    for(const node of flow.nodes||[]){
+      const key=flow.id+'|'+node.id;
+      if(before.get(key)!==JSON.stringify(node)){
+        if(!changed.has(flow.id))changed.set(flow.id,new Set());
+        changed.get(flow.id).add(node.id);
+      }
+    }
+  }
+  return changed;
+}
+function replaceRecord(target,source){
+  for(const k of Object.keys(target))delete target[k];
+  for(const [k,v] of Object.entries(source&&typeof source==='object'&&!Array.isArray(source)?source:{}))target[k]=v;
+}
+function applyProjectObject(snapshot){
+  const project=snapshot&&snapshot.project;
+  if(!project||!Array.isArray(project.flows))return false;
   try{
     localStorage.setItem(projectSnapshotKey,JSON.stringify(snapshot));
-    localStorage.setItem(key,JSON.stringify(snapshot.project));
-  }catch{return false;}
-  location.reload();
+    localStorage.setItem(key,JSON.stringify(project));
+  }catch{/* 浏览器不给存也照常应用到内存 */}
+  try{savedProjectSnapshot=JSON.parse(JSON.stringify(snapshot));}catch{savedProjectSnapshot=snapshot;}
+  if(['off','required','rename'].includes(project.catalogMode))catalogMode=project.catalogMode;
+  if(Array.isArray(project.tools))tools=project.tools;
+  flows=project.flows;
+  removedFlows=Array.isArray(project.removedFlows)?project.removedFlows:[];
+  if(Number.isFinite(project.historyLimit))historyLimit=project.historyLimit;
+  const ids=new Set(flows.map(flow=>flow.id));
+  open=(Array.isArray(project.open)?project.open:[]).filter(id=>ids.has(id));
+  if(!open.length&&flows.length)open=[flows[0].id];
+  recentFlows=(Array.isArray(project.recentFlows)?project.recentFlows:[]).filter(id=>ids.has(id));
+  projectViews=(project.projectViews&&typeof project.projectViews==='object'&&!Array.isArray(project.projectViews))?project.projectViews:{};
+  replaceRecord(detailTabs,project.detailTabs);
+  replaceRecord(workflowRevisions,project.workflowRevisions);
+  const wanted=project.active;
+  active=(libraryTabs.has(wanted)||open.includes(wanted)||detailTabs[wanted])?wanted:(open[0]||'library');
+  replaceRecord(views,structuredClone(projectViews));
+  updateProjectStatus();
   return true;
+}
+function ensureChangedNodeStyle(){
+  if(document.querySelector('#node-changed-style'))return;
+  const style=document.createElement('style');
+  style.id='node-changed-style';
+  style.textContent='.node.node-changed{box-shadow:0 0 0 2px #f0b429,0 0 20px rgba(240,180,41,.45)}'+
+    '.node.node-changed::after{content:"刚改";position:absolute;top:-9px;right:10px;padding:1px 6px;border-radius:8px;background:#f0b429;color:#1f2430;font-size:11px;font-weight:700;letter-spacing:.02em;pointer-events:none}';
+  document.head.appendChild(style);
+}
+function highlightChangedNodes(changed){
+  const ids=changed&&changed.get(active);
+  if(!ids||!ids.size)return 0;
+  ensureChangedNodeStyle();
+  let first=null,count=0;
+  for(const id of ids){
+    const el=main.querySelector('.board [data-node="'+CSS.escape(id)+'"]');
+    if(!el)continue;
+    el.classList.add('node-changed');
+    count++;
+    if(!first)first=el;
+  }
+  if(count){
+    if(first)first.scrollIntoView({block:'center',inline:'center',behavior:'smooth'});
+    setTimeout(()=>{document.querySelectorAll('.node.node-changed').forEach(el=>el.classList.remove('node-changed'));},6000);
+  }
+  return count;
+}
+function applyServerSnapshot(snapshot){
+  if(!snapshot||!snapshot.project||!Array.isArray(snapshot.project.flows))return false;
+  const beforeFingerprint=snapshotNodeIndex(flows);
+  if(!applyProjectObject(snapshot))return false;
+  const changed=diffNodeIds(beforeFingerprint,flows);
+  render();
+  const count=highlightChangedNodes(changed);
+  const status=main.querySelector('.status');
+  if(status){
+    status.textContent=count?('已载入服务端快照 · 这次动了 '+count+' 处，标黄的就是'):'已载入服务端快照，画布上没有可见改动';
+  }
+  return true;
+}
+window.applyServerSnapshot=applyServerSnapshot;
+function adoptServerSnapshot(snapshot){
+  if(!snapshot||!snapshot.project||!Array.isArray(snapshot.project.flows))return false;
+  return applyServerSnapshot(snapshot);
 }
 function showRemoteBanner(snapshot,at){
   clearRemoteBanner();
@@ -2297,7 +2382,9 @@ function showRemoteBanner(snapshot,at){
   bar.appendChild(text);bar.appendChild(load);bar.appendChild(keep);
   document.body.appendChild(bar);
 }
+let pollCount=0;
 async function pollServerSnapshot(){
+  pollCount++;
   if(document.hidden)return;
   let data=null;
   try{
@@ -2308,9 +2395,13 @@ async function pollServerSnapshot(){
   if(!data||data.ok!==true)return;
   const at=typeof data.savedAt==='string'?data.savedAt:'';
   if(!at)return;
-  if(serverSeenAt===null){serverSeenAt=at;return;}
-  if(at===serverSeenAt)return;
-  serverSeenAt=at;
+  if(serverSeenAt===null){
+    /* 第一次不拿它当「别人的改动」，但也不空等一拍：下面照常比对，内容一样就什么也不做 */
+    serverSeenAt=at;
+  }else{
+    if(at===serverSeenAt)return;
+    serverSeenAt=at;
+  }
   const mine=localSnapshotAt();
   if(mine&&at<=mine)return; /* 这就是我们自己刚存上去的那份 */
   if(lastPushedAt&&at<=lastPushedAt)return; /* 自动保存推上去的那一版，不是别人的改动 */
@@ -2323,7 +2414,9 @@ async function pollServerSnapshot(){
   remoteConflict={at,snapshot:data.snapshot};
   showRemoteBanner(data.snapshot,at);
 }
-setInterval(()=>{void pollServerSnapshot();},30000);
+setInterval(()=>{void pollServerSnapshot();},5000);
+window.__canvasSyncDebug=()=>({polls:pollCount,serverSeenAt,lastPushedAt,conflictAt:remoteConflict?remoteConflict.at:null,localAt:localSnapshotAt(),clean:canvasIsClean()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void pollServerSnapshot();});
 function scheduleServerSync(){
   if(serverSyncTimer)clearTimeout(serverSyncTimer);
   serverSyncTimer=setTimeout(()=>{
@@ -2417,8 +2510,9 @@ function replaceProject(snapshot){
     !record(project.detailTabs)||!Object.entries(project.detailTabs).every(([route,detail])=>id(detail?.flow)&&id(detail?.node)&&route==='detail:'+detail.flow+':'+detail.node)||
     !record(project.workflowRevisions)||!Object.values(project.workflowRevisions).every(entries=>Array.isArray(entries)&&entries.every(entry=>validFlow(entry?.snapshot))))
     throw Error('工程文件格式无效。');
-  localStorage.setItem(key,JSON.stringify(project));
-  location.reload();
+  if(!applyProjectObject(snapshot))throw Error('工程文件格式无效。');
+  if(dialog&&dialog.open)dialog.close();
+  render();
 }
 let projectToRestore;
 function confirmProjectReplacement(snapshot,title){
@@ -5010,9 +5104,13 @@ async function load() {
         if(!fl.length) return;   /* 服务端是空的，不要覆盖本地画布 */
         var mine=localSavedAt();
         if(mine && mine>=d.savedAt) return;
+        if(typeof window.applyServerSnapshot==='function'&&window.applyServerSnapshot(d.snapshot)){
+          console.info('从服务端载入工程（原地应用，没有重载）',d.savedAt);
+          return;
+        }
         localStorage.setItem(SNAP,JSON.stringify(d.snapshot));
         if(d.snapshot.project) localStorage.setItem(KEY,JSON.stringify(d.snapshot.project));
-        console.info('从服务端载入工程',d.savedAt);
+        console.info('从服务端载入工程（回退整页重载）',d.savedAt);
         location.reload();
       }).catch(function(){});
     }catch(e){}
