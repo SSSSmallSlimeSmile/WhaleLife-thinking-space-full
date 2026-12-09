@@ -260,7 +260,7 @@ type CanvasSnap = {
   nodes: { id: string; name: string; plugin: string; category?: string; x?: number; y?: number; status?: string }[];
   edges: { from: string; to: string; label?: string }[];
 };
-type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string; canvas?: CanvasSnap };
+type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string; canvas?: CanvasSnap; live?: boolean };
 
 // 已知会动外部世界的工具：写盘、跑命令、发消息、发图、发声、出图。
 // 名单不完备时仍要靠工具自己声明的 danger；这里只把「名字我们认得出」的那些兜住。
@@ -2385,6 +2385,21 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const steps: StepResult[] = [];
       const previous = new Map<string, unknown>();
       let lastStatus: RunStatus = "ok";
+      // 运行中就把当前进度写进 traces（覆盖同一个 runId 文件）：
+      // 组里能看见跑到哪一步，不用等整条链跑完。画布快照跑完才抓，这里沿用旧的。
+      const liveSnapshot = () => {
+        try {
+          const prior = traces.get(runId);
+          const snap: RunResult = { status: lastStatus, runId, skill: skill.id, steps: [...steps],
+            ...(wish ? { wish } : {}), live: true, ...(prior?.canvas ? { canvas: prior.canvas } : {}) };
+          traces.delete(runId);
+          traces.set(runId, snap);
+          persistTrace(runId, snap);
+          trimTraces();
+        } catch { /* 进度写不进去不该把技能本身弄挂 */ }
+      };
+      const track = (r: StepResult) => { steps.push(r); liveSnapshot(); return r; };
+      liveSnapshot();
       for (const step of skill.steps) {
         if (session.signal?.aborted) { lastStatus = "uncertain"; break; }
         // when：条件不满足就跳过这一步，后面的步骤照常跑（不是中断）。
@@ -2393,12 +2408,12 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         if (step.when && !whenPerItem) {
           const verdict = evalWhen(step.when, givenIds as JsonObject, previous);
           if (verdict.error) {
-            steps.push({ id: step.id, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null, error: verdict.error });
+            track({ id: step.id, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null, error: verdict.error });
             lastStatus = "failed";
             break;
           }
           if (!verdict.ok) {
-            steps.push({ id: step.id, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs: 0, input: null, output: null,
+            track({ id: step.id, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs: 0, input: null, output: null,
               error: "条件不满足，跳过「" + step.when + "」" + (verdict.detail ? "（" + verdict.detail + "）" : "") });
             lastStatus = "skipped";
             continue;
@@ -2412,19 +2427,19 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           try {
             list = evalPath(step.foreach, givenIds as JsonObject, previous);
           } catch (error) {
-            steps.push({ id: step.id, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null,
+            track({ id: step.id, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null,
               error: "foreach 取不到：" + (error instanceof Error ? error.message : String(error)) });
             lastStatus = "failed";
             break;
           }
           if (!Array.isArray(list)) {
-            steps.push({ id: step.id, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null,
+            track({ id: step.id, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null,
               error: "foreach 指向的不是数组：" + step.foreach });
             lastStatus = "failed";
             break;
           }
           if (!list.length) {
-            steps.push({ id: step.id, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs: 0, input: null, output: null,
+            track({ id: step.id, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs: 0, input: null, output: null,
               error: "foreach 的列表是空的，这一步没跑。" });
             lastStatus = "skipped";
             continue;
@@ -2439,13 +2454,13 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           if (whenPerItem && step.when) {
             const per = evalWhen(step.when, givenIds as JsonObject, previous, scope);
             if (per.error) {
-              steps.push({ id: tag, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null, error: per.error });
+              track({ id: tag, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null, error: per.error });
               lastStatus = "failed";
               stepBroke = true;
               break;
             }
             if (!per.ok) {
-              steps.push({ id: tag, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs: 0, input: null, output: null,
+              track({ id: tag, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs: 0, input: null, output: null,
                 error: "这一项条件不满足，跳过「" + step.when + "」" + (per.detail ? "（" + per.detail + "）" : "") });
               lastStatus = "skipped";
               continue;
@@ -2454,7 +2469,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           const filledStep = fill(step.params, givenIds as JsonObject, previous, scope) as JsonObject;
           const rankInfo = resolveRank(filledStep);
           if (rankInfo.error) {
-            steps.push({ id: tag, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null,
+            track({ id: tag, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs: 0, input: null, output: null,
               error: rankInfo.error });
             lastStatus = "failed";
             stepBroke = true;
@@ -2462,7 +2477,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           }
           const plans = expandTry(filledStep, rankInfo.rank);
           if (!plans.length) {
-            steps.push({ id: tag, tool: step.tool, plugin: step.plugin, status: "empty", elapsedMs: 0, input: null, output: null,
+            track({ id: tag, tool: step.tool, plugin: step.plugin, status: "empty", elapsedMs: 0, input: null, output: null,
               error: rankInfo.rank !== undefined
                 ? "指定的第 " + rankInfo.rank + " 条候选没有有效链接，没有发起读取。"
                 : "候选值全都取不到，这一步没有可试的输入。" });
@@ -2522,17 +2537,17 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
               const message = typeof smelled === "string" ? smelled
                 : [smelled?.code, smelled?.message].filter(Boolean).join("：") || "工具返回了业务错误。";
               if (!dependents(skill, step.id).length) {
-                steps.push({ id: tag, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs, input, output: null,
+                track({ id: tag, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs, input, output: null,
                   error: message, ...(attempts.length ? { attempts } : {}) });
                 lastStatus = "skipped";
                 continue;
               }
-              steps.push({ id: tag, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs, input, output: null, error: message, ...(attempts.length ? { attempts } : {}) });
+              track({ id: tag, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs, input, output: null, error: message, ...(attempts.length ? { attempts } : {}) });
               lastStatus = "failed";
               stepBroke = true;
               break;
             }
-            steps.push({ id: tag, tool: step.tool, plugin: step.plugin, status: "ok", elapsedMs, input, output, ...(attempts.length ? { attempts } : {}),
+            track({ id: tag, tool: step.tool, plugin: step.plugin, status: "ok", elapsedMs, input, output, ...(attempts.length ? { attempts } : {}),
               ...(tryKeys.length && (hitIndex >= 0 || rankInfo.rank !== undefined) ? { tries: [{ key: tryKeys[0],
               hit: rankInfo.rank !== undefined ? rankInfo.rank - 1 : hitIndex,
               total: rankInfo.total ?? plans.length,
@@ -3058,6 +3073,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       // 调用方给了原话就用原话；没给就如实写技能名，不编造。
       wish: { text: t.wish ? t.wish : `运行技能 ${t.skill}`, skill: t.skill },
       status: t.status,
+      live: t.live === true,
       // 没下游依赖的步骤失败时，上游记的是 skipped + error。那几个字会让人以为「压根没跑」，
       // 实际是跑了没成。有 error 就按 failed 显示，总数也照这个数。
       events: steps.map(step => ({

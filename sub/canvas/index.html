@@ -361,6 +361,9 @@ button.market-entry{background:transparent}
 .rg-bar button{margin-left:auto;font-size:12px;padding:5px 12px}
 .rg-group{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px 16px;margin-bottom:14px}
 .rg-ghead{display:flex;align-items:center;gap:10px;cursor:pointer}
+.rg-live{font:600 10px/1.4 ui-monospace,monospace;letter-spacing:.4px;color:var(--rg-ok);border:1px solid currentColor;border-radius:3px;padding:0 5px;flex:none}
+.rg-group.live .rg-dot:first-child{animation:rgPulse 1.1s ease-in-out infinite}
+@keyframes rgPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.75)}}
 .rg-title{font-weight:600}
 .rg-sub{color:var(--muted);font-size:12px}
 .rg-gmeta{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
@@ -2718,9 +2721,10 @@ function rgBody() {
   return rgState.groups.map(g => {
     const open = !!rgState.open[g.groupId];
     const total = (g.totals && g.totals.ms) || 0;
-    let html = '<section class="rg-group" data-rg-group="' + safe(g.groupId) + '">';
+    let html = '<section class="rg-group' + (g.live ? ' live' : '') + '" data-rg-group="' + safe(g.groupId) + '">';
     html += '<div class="rg-ghead"><span class="rg-dot ' + safe(g.status || 'ok') + '"></span>' +
       '<span class="rg-title">' + safe(g.title) + '</span>' +
+      (g.live ? '<span class="rg-live">运行中</span>' : '') +
       '<span class="rg-sub">' + g.totals.steps + ' 步' + (g.totals.failed ? ' · ' + g.totals.failed + ' 失败' : '') + '</span>' +
       '<span class="rg-gmeta">' + rgFmt(total) + ' · ' + safe(g.groupId) + '</span></div>';
     html += '<div class="rg-wish">许愿：<b>' + safe((g.wish && g.wish.text) || '') + '</b></div>';
