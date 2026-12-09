@@ -178,14 +178,15 @@ async function readCodexRuns(dir: string, now: number): Promise<LiveItem[]> {
     const meta = parse(raw);
     if (!meta || typeof meta.id !== "string" || !meta.id) continue;
     if (typeof meta.ended === "number") continue;
-    // last.txt 是 codex exec -o 的产物，收尾才写；它在就说明这条早跑完了。
-    // 老版本的 meta 里既没有 pid 也没有 ended，只能靠这个判出来。
-    const finished = await stat(join(dir, entry.name, "last.txt")).catch(() => undefined);
-    if (finished) continue;
+    // 先看进程。pid 活着就是在跑 —— codex exec -o 起手就建一份空的 last.txt，
+    // 拿「last.txt 存在」当收尾信号会把正在跑的误判成跑完（真实踩过）。
     if (typeof meta.pid === "number") {
       if (!alive(meta.pid)) continue;
     } else {
-      // 没 pid 也没 last.txt：按 meta.json 的新鲜度兜底，五分钟没动静就当残留。
+      // 没 pid 才退回看产物：last.txt 有正文 = 收尾了。
+      const finished = await stat(join(dir, entry.name, "last.txt")).catch(() => undefined);
+      if (finished && finished.size > 0) continue;
+      // 也没正文：按 meta.json 的新鲜度兜底，五分钟没动静就当残留。
       const info = await stat(join(dir, entry.name, "meta.json")).catch(() => undefined);
       if (!info || now - info.mtimeMs > STALE_MS) continue;
     }
