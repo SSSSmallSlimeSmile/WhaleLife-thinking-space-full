@@ -3699,7 +3699,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           const totalSteps = trace.totalSteps ?? skills.find(skill => skill.id === trace.skill)?.steps?.length
             ?? Math.max(done.size, trace.canvas?.nodes.length ?? 0);
           items.push({ runId: trace.runId, skill: trace.skill, wish: trace.wish ?? "",
-            at: new Date(mtimeMs).toISOString(), doneSteps: done.size, totalSteps, steps: trace.steps });
+            at: new Date(mtimeMs).toISOString(), doneSteps: done.size, totalSteps, steps: trace.steps,
+            // 续跑必须拿同一份实参：space_run 会拿它跟 trace.given 比，对不上就拒。
+            given: trace.given ?? {}, revision: trace.revision ?? null });
         } catch { /* 回执写到一半或已清理，跳过这一条。 */ }
       }
     }
@@ -3954,6 +3956,46 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     }
   };
   ctx.web.api("/plugins/thinking-space/skill-rerun", skillRerunHandler);
+
+  // 中断的运行，点「继续」：拿那次的原实参从断点往后跑，已完成的步骤不重放。
+  // 校验全在 space_run 里（参数是否一致、步骤能否恢复），这里只负责找回那条记录。
+  const resumeHandler = async (req: any, res: any) => {
+    const sendJson = (status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    if (String(req.method ?? "POST").toUpperCase() !== "POST") return sendJson(405, { ok: false, error: "只支持 POST。" });
+    try {
+      const body: any = await readPayload(req, 8192);
+      const pick = (k: string) => (typeof body?.get === "function" ? body.get(k) : body?.[k]);
+      const runId = String(pick("runId") ?? "").trim();
+      if (!runId) return sendJson(400, { ok: false, error: "缺 runId。" });
+      const trace = traces.get(runId) ?? findTraceFromDisk(runId);
+      if (!trace) return sendJson(404, { ok: false, error: "找不到那次运行的记录：" + runId });
+      if (trace.live !== true) return sendJson(409, { ok: false, error: "那条已经跑完了，不是中断的运行。" });
+      const params = record(trace.given) ? trace.given : {};
+      // trace.wish 是当初的原话字符串（不是 {text} 那种包装）。
+      const wish = typeof trace.wish === "string" ? trace.wish : "";
+      const raw: any = await ctx.tools.call("space_run", {
+        id: trace.skill,
+        params,
+        resumeFrom: runId,
+        confirmSideEffects: true,
+        via: "self",
+        ...(wish ? { wish } : {}),
+      } as any, { permission: "ask", origin: { plugin: "thinking-space", action: "canvas_resume" } } as any);
+      const result = raw && record(raw) && Object.hasOwn(raw, "result") ? (raw as any).result : raw;
+      return sendJson(200, {
+        ok: true,
+        runId: result && typeof (result as any).runId === "string" ? (result as any).runId : "",
+        status: (result && (result as any).status) || "",
+        error: (result && (result as any).error) || "",
+      });
+    } catch (error) {
+      return sendJson(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  ctx.web.api("/plugins/thinking-space/resume", resumeHandler);
 
   ctx.web.api("/plugins/thinking-space/publish", async (req: any, res: any) => {
     const json = (status: number, body: unknown) => {
