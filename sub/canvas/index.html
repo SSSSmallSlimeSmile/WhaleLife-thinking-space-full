@@ -418,6 +418,14 @@ button.market-entry{background:transparent}
 .le-by{padding:1px 6px;border-radius:99px;border:1px solid currentColor;color:var(--le-c,#8a94a3);opacity:.9}
 .le-card .le-stale{color:var(--rg-uncertain)}
 .le-empty{padding:22px 4px;opacity:.6;font-size:13px}
+/* ---- 状态记录：形态切换（看板 / 只看现在）---- */
+.fb-shell.form-panel{grid-template-columns:minmax(0,1fr)}
+.form-panel .fb-panel{display:none}
+.form-panel .fb-side{position:static;height:auto;max-height:none}
+.form-panel .le-card{flex:0 1 290px;max-width:290px;padding:13px 16px 12px 18px}
+.form-panel .le-name{font-size:14px}
+.form-panel .rg-list,.form-panel .rg-ir,.form-panel .fb-hint{display:none}
+.form-panel [data-le-meta]{font-size:13px;font-weight:600;opacity:.9}
 /* ---- 状态记录 / 运行记录 合并后的分段标题 ---- */
 .le-sec{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:22px 0 10px;padding-top:16px;border-top:1px solid rgba(127,127,127,.22)}
 .le-sec h2{font-size:14px;font-weight:600;margin:0}
@@ -3163,7 +3171,7 @@ function irLoad(){
     .then(() => irPaint());
 }
 /* ---- 状态记录：此刻谁在跑 ---- */
-let leState={items:[],counts:{},meta:'',error:''},leTimer=null;
+let leState={items:[],counts:{},meta:'',error:'',form:(localStorage.getItem('leForm')==='panel'?'panel':'board')},leTimer=null;
 let leTicks=0;
 const leNames={self:'勘',hands:'本机手',codex:'前辈',marvis:'小马',antigravity:'Gemini'};
 const leColors={self:'#5b8def',hands:'#6b9e6b',codex:'#3ea0a0',marvis:'#9b7bd4',antigravity:'#d0a24a','勘':'#5b8def','本机手':'#6b9e6b','前辈':'#3ea0a0','小马':'#9b7bd4','Gemini':'#d0a24a'};
@@ -3211,11 +3219,12 @@ function leLoad(){
     });
 }
 function renderEvents(){
-  main.innerHTML='<section class="fb-shell rg-wrap">' +
+  main.innerHTML='<section class="fb-shell rg-wrap'+(leState.form==='panel'?' form-panel':'')+'">' +
     '<div class="fb-side">' +
       '<div class="fb-running"><div class="rg-meta" data-le-meta>'+safe(leState.meta)+'</div>' +
       '<div class="le-row" data-le-row></div></div>' +
       '<div class="rg-bar fb-bar-mini"><h1>状态记录</h1><button type="button" data-le-refresh>刷新</button>' +
+      '<button type="button" data-le-form>'+(leState.form==='panel'?'切回看板':'只看现在')+'</button>' +
       '<button type="button" data-rg-refresh>刷新组</button></div>' +
       '<span class="rg-meta" data-rg-meta>'+safe(rgState.meta)+'</span>' +
       '<div class="rg-ir" data-ir-box><div class="rg-ir-h">中断的运行</div>' +
@@ -3225,6 +3234,8 @@ function renderEvents(){
     '</div>' +
     '<div class="fb-panel" data-rg-panel>'+rgPanelHtml()+'</div></section>';
   main.querySelector('[data-le-refresh]').addEventListener('click',()=>leLoad());
+  const leFormBtn=main.querySelector('[data-le-form]');
+  if(leFormBtn)leFormBtn.addEventListener('click',()=>{leState.form=leState.form==='panel'?'board':'panel';try{localStorage.setItem('leForm',leState.form);}catch{}renderEvents();});
   bindRunGroupEvents();
   rgSyncWhyButtons();
   lePaint();leLoad();loadRunGroups();irLoad();
