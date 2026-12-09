@@ -175,6 +175,13 @@ dialog:has(.inventory-source,.node-dialog-page){max-width:min(760px,92vw)}
 .wish-raw summary{cursor:pointer;font-size:12px;opacity:.7}
 .wish-raw pre{margin:4px 0 0;max-height:160px;overflow:auto;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-all}
 .wish-draft-actions{display:flex;gap:8px}
+.wish-exec{font:inherit;font-size:12px;padding:1px 4px;border:1px solid var(--line);border-radius:5px;background:var(--panel,#fff);color:inherit;margin-right:4px}
+.wish-exec-ask{position:fixed;left:50%;top:22%;transform:translateX(-50%);z-index:9999;width:min(360px,84vw);padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--panel,#fff);color:inherit;box-shadow:0 12px 40px rgba(0,0,0,.28)}
+.wish-exec-ask p{margin:6px 0 10px;font-size:12px;opacity:.75}
+.wish-exec-ask-row{display:flex;gap:8px;margin-bottom:8px}
+.wish-exec-ask-row button{flex:1;font:inherit;font-size:13px;padding:6px 0;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit;cursor:pointer}
+.wish-exec-ask-row button:hover{border-color:var(--accent,#2563EB)}
+.wish-exec-ask-cancel{font:inherit;font-size:12px;border:0;background:transparent;color:inherit;opacity:.6;cursor:pointer}
 .wish-preview{margin:8px 0;overflow-x:auto;overflow-y:hidden}
 .wish-preview svg{display:block}
 .wish-preview .pv-node{fill:var(--panel,#fff);stroke:var(--line);stroke-width:1}
@@ -4935,7 +4942,8 @@ function wishDraftFromReply(text,kind){
     const tool=getTool(item.type);
     if(!tool||(tool.functionRef&&kind!=='compound')){wishDraftWhy='第 '+(steps.length+1)+' 步的类型「'+item.type+'」不在画布节点里';return null;}
     const ports=inputPorts(tool);
-    const link=typeof item.link==='string'?item.link:null;
+    // 事件节点之间不画数据线：上一步的产出由模型直接写进 task 的 ${...} 里，连一条边语义是错的。
+    const link=tool.id==='event_dispatch'?null:(typeof item.link==='string'?item.link:null);
     // link=default 时先找无名输入口；没有就退回「只有一个输入口」的那个。
     // 模型常把单端口工具写成 default，认死理会把整份草稿判废。
     const port=link==='default'
@@ -4947,6 +4955,10 @@ function wishDraftFromReply(text,kind){
       const value=item.params[field];
       return ['string','number','boolean'].includes(typeof value)&&JSON.stringify(value).length<=1500?[[field,value]]:[];
     }));
+    if(tool.id==='event_dispatch'){
+      const exec=typeof params.executor==='string'?params.executor.trim().toLowerCase():'';
+      params.executor=WISH_EXECUTORS.includes(exec)?exec:'';
+    }
     const value=typeof item.value==='string'?item.value.slice(0,1500):undefined;
     steps.push({type:tool.id,link,params,value});
   }
@@ -4990,6 +5002,7 @@ function wishInstruction(text,kind){
     '类型固定为 '+kind+'。回复须含一个 wish-draft fenced JSON 代码块（代码块开头只写 '+String.fromCharCode(96,96,96)+'wish-draft，后面不要再跟 JSON 之类的字）。event/tool 使用 {"kind":"'+kind+'","name":"名称","input":"输入标签","output":"输出标签"}。',
     'flow/compound 使用 {"kind":"'+kind+'","name":"名称","steps":[{"type":"已有节点 ID","value":"可选示例文本","params":{}},{"type":"已有节点 ID","link":"输入字段名"}]}。link 只连接上一节点的输出，旧式单输入口用 default。最多 8 步，类型需匹配。',
     '可用节点（写成 工具id(输入字段)）：'+catalogText,
+    '事件节点 event_dispatch(executor,task,expect,timeout)：要让另一个 agent 干活（查资料、写代码、批量整理文件）就用它，别拿普通工具去凑。executor 挑最合适的：查资料、总结、翻译→marvis；改代码、读仓库、跑构建→codex；审美判断、设计建议→antigravity。task 必写一句完整的话，对方看不到我们的对话。下游引用它的产出写 ${n0.summary}（第 1 步是 n0），文件类写 ${n0.artifacts[0].path}。拿不准派谁就把 executor 写成空字符串，确认前会弹窗让人挑。事件节点之间不要写 link，把上一步的产出直接写进 task 里。',
 '若要改画布，正文之后再附一个 wish-patch fenced JSON：{"rev":"上一轮节点信息里的 rev 原样抄","flow":"流程 id","set":[{"node":"id","params":{}}],"add":[{"id":"新id","type":"工具id","params":{}}],"remove":["id"],"connect":[{"from":"id","to":"id"}]}。rev 对不上就会被拒绝，这是为了防止覆盖用户刚做的改动。',
     '7. 按需求逐步落实，不要跳过中间环节（例如「读第一条」要先取第一条的结果再读）。',
     '用户需求：'+text,
@@ -5236,11 +5249,20 @@ function drawWish(){saveWishLog();
     actions.querySelector('span').textContent=wishDraft.name+' · '+wishKinds.find(([kind])=>kind===wishDraft.kind)[1];
     actions.querySelector('ol').innerHTML=wishDraft.steps?.map((step,index)=>{
       const from=step.link?('<small>接'+(step.link==='default'?'上一步':safe(step.link))+'</small>'):'';
+      if(step.type==='event_dispatch')return '<li>'+wishExecutorPicker(step,index)+'<small>'+safe(String((step.params&&step.params.task)||'（没写任务）').slice(0,40))+'</small></li>';
       return '<li>'+safe(getTool(step.type).name)+from+'</li>';
     }).join('')||
       [wishDraft.input?'输入：'+wishDraft.input:'',wishDraft.output?'输出：'+wishDraft.output:''].filter(Boolean).map(label=>'<li>'+safe(label)+'</li>').join('');
     drawWishPreview(actions.querySelector('#wish-preview'),wishDraft);
     actions.querySelector('.wish-raw pre').textContent=JSON.stringify(wishDraft,null,2);
+    actions.querySelectorAll('select[data-wish-exec]').forEach(sel=>{
+      sel.onchange=()=>{
+        const step=wishDraft&&wishDraft.steps?.[Number(sel.dataset.wishExec)];
+        if(!step)return;
+        (step.params??={}).executor=sel.value;
+        drawWish();
+      };
+    });
   }
 }
 function showWish(){
@@ -5257,8 +5279,59 @@ function discardWishDraft(){
   if(!wishDraft)return;
   wishDraft=null;drawWish();
 }
+const WISH_EXECUTORS=['marvis','codex','antigravity'];
+function wishExecLabel(value){
+  return value==='marvis'?'小马':value==='codex'?'前辈':value==='antigravity'?'Gemini':'待选';
+}
+function wishExecutorPicker(step,index){
+  const cur=String((step.params&&step.params.executor)||'');
+  const opts=[['','（谁来执行）'],['marvis','小马'],['codex','前辈'],['antigravity','Gemini']];
+  return '<select class="wish-exec" data-wish-exec="'+index+'" title="这一步派给谁">'
+    +opts.map(([value,label])=>'<option value="'+value+'"'+(value===cur?' selected':'')+'>'+label+'</option>').join('')
+    +'</select>';
+}
+function wishPendingExecutors(draft){
+  if(!draft||!Array.isArray(draft.steps))return [];
+  return draft.steps.map((step,index)=>({step,index}))
+    .filter(entry=>entry.step&&entry.step.type==='event_dispatch'&&!WISH_EXECUTORS.includes(String((entry.step.params||{}).executor||'')));
+}
+function askWishExecutor(draft,list,at){
+  let box=document.getElementById('wish-exec-ask');
+  if(!box){
+    box=document.createElement('div');
+    box.id='wish-exec-ask';box.className='wish-exec-ask';
+    document.body.appendChild(box);
+  }
+  const step=list[at].step;
+  const task=String((step.params&&step.params.task)||'（没写任务）').slice(0,60);
+  box.hidden=false;
+  box.innerHTML='<strong>这一步派给谁？</strong>'
+    +'<p>第 '+(at+1)+' 个事件 · '+safe(task)+'</p>'
+    +'<div class="wish-exec-ask-row">'+[['marvis','小马'],['codex','前辈'],['antigravity','Gemini']]
+      .map(([value,label])=>'<button type="button" data-wish-exec-pick="'+value+'">'+label+'</button>').join('')+'</div>'
+    +'<button type="button" class="wish-exec-ask-cancel">取消</button>';
+  box.querySelectorAll('button[data-wish-exec-pick]').forEach(btn=>{
+    btn.onclick=()=>{
+      (step.params??={}).executor=btn.dataset.wishExecPick;
+      box.hidden=true;box.innerHTML='';
+      if(at+1<list.length)askWishExecutor(draft,list,at+1);
+      else commitWishDraft(draft);
+    };
+  });
+  box.querySelector('.wish-exec-ask-cancel').onclick=()=>{box.hidden=true;box.innerHTML='';drawWish();};
+  const first=box.querySelector('button[data-wish-exec-pick]');
+  if(first)first.focus();
+}
 function applyWishDraft(){
   const draft=wishDraft;
+  if(!draft)return;
+  if(['flow','compound'].includes(draft.kind)){
+    const pending=wishPendingExecutors(draft);
+    if(pending.length){askWishExecutor(draft,pending,0);return;}
+  }
+  commitWishDraft(draft);
+}
+function commitWishDraft(draft){
   if(!draft)return;
   const isFlow=['flow','compound'].includes(draft.kind);
   wishDockExpanded=false;

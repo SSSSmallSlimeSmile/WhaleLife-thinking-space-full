@@ -3738,6 +3738,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         "4. JSON 必须可直接解析，顶层字段如下：kind（固定为 \"" + kind + "\"）、name（不超过 40 字），flow/compound 还要 steps 数组。",
         "5. flow/compound 的每个 step 写成 {\"type\":\"工具 id\",\"value\":\"可选示例\",\"params\":{}}，接上一步时加 \"link\":\"字段名或 default\"。不要用 node/args/output 这类字段名。",
         "6. 最多 8 步。",
+        "7. 要让另一个 agent 干活（查资料、写代码、批量整理）就用 event_dispatch 节点：params 里写 executor（marvis=小马，同步等；codex=前辈，能读写文件；antigravity=Gemini，出设计意见）、task（一句完整的话，对方看不到我们的对话）、可选 expect。下游引用它的产出写 ${n0.summary}，文件类写 ${n0.artifacts[0].path}。拿不准派谁，executor 留空字符串。",
       ].join("\n");
       const draftRe = /```wish-draft[^\n\r]*[\r\n]+([\s\S]*?)```/;
       const draftOk = (text: string): boolean => {
