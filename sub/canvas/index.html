@@ -362,6 +362,9 @@ button.market-entry{background:transparent}
 .rg-group{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px 16px;margin-bottom:14px}
 .rg-ghead{display:flex;align-items:center;gap:10px;cursor:pointer}
 .rg-live{font:600 10px/1.4 ui-monospace,monospace;letter-spacing:.4px;color:var(--rg-ok);border:1px solid currentColor;border-radius:3px;padding:0 5px;flex:none}
+.rg-dirty{font-size:11px;padding:1px 7px;border-radius:9px;color:var(--rg-warn,#b45309);background:color-mix(in srgb,var(--rg-warn,#b45309) 14%,transparent);border:1px solid color-mix(in srgb,var(--rg-warn,#b45309) 34%,transparent)}
+.rg-rerun{font:inherit;font-size:11px;padding:1px 8px;border-radius:9px;cursor:pointer;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
+.rg-rerun:hover{border-color:var(--rg-sel,#2563EB);color:var(--rg-sel,#2563EB)}
 .rg-group.live .rg-dot:first-child{animation:rgPulse 1.1s ease-in-out infinite}
 @keyframes rgPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.75)}}
 .rg-title{font-weight:600}
@@ -2626,7 +2629,7 @@ function changeTab(id){
   active=id;recordRecentFlow(id);persist();render();
 }
 /* ---- 运行记录：L1 事件组（许愿 → 事件 → 工具流）---- */
-const rgState = { groups: [], open: {}, sel: {}, selNode: {}, cvOpen: {}, defs: {}, defErr: {}, defLoading: {}, at: '', meta: '还没拉', loading: false, error: '' };
+const rgState = { groups: [], open: {}, sel: {}, selNode: {}, cvOpen: {}, defs: {}, defErr: {}, defLoading: {}, dirty: {}, at: '', meta: '还没拉', loading: false, error: '' };
 function rgFmt(ms) {
   if (!Number.isFinite(ms)) return '—';
   return ms < 1000 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(1) + 's';
@@ -2779,6 +2782,7 @@ function rgBody() {
     html += '<div class="rg-ghead"><span class="rg-dot ' + safe(g.status || 'ok') + '"></span>' +
       '<span class="rg-title">' + safe(g.title) + '</span>' +
       (g.live ? '<span class="rg-live">运行中</span>' : '') +
+      (g.live || !rgState.dirty[g.groupId] || !g.wish || !g.wish.skill ? '' : '<span class="rg-dirty">定义已改</span><button type="button" class="rg-rerun" data-rg-rerun>重跑</button>') +
       '<span class="rg-sub">' + g.totals.steps + ' 步' + (g.totals.failed ? ' · ' + g.totals.failed + ' 失败' : '') + '</span>' +
       '<span class="rg-gmeta">' + rgFmt(total) + ' · ' + safe(g.groupId) + '</span></div>';
     html += '<div class="rg-wish">许愿：<b>' + safe((g.wish && g.wish.text) || '') + '</b></div>';
@@ -2919,11 +2923,52 @@ function renderRunGroups() {
       }).then(r => r.json()).then(r => {
         if (msg) {
           msg.textContent = r.ok ? ('已写回 ' + r.skill + ' / ' + r.step) : ('失败：' + (r.error || ''));
+          if (r.ok) {
+            const gp = box.closest('.rg-group');
+            const gid = gp && gp.getAttribute('data-rg-group');
+            const key = gid + '|' + ta.getAttribute('data-step');
+            if (gid) {
+              rgState.defs[key] = params;
+              rgState.dirty[gid] = true;
+              repaintRunGroups();
+              return;
+            }
+          }
           msg.className = 'rg-edit-msg ' + (r.ok ? 'ok' : 'bad');
         }
       }).catch(err => {
         if (msg) { msg.textContent = '失败：' + err.message; msg.className = 'rg-edit-msg bad'; }
       }).finally(() => { saveBtn.disabled = false; });
+      return;
+    }
+    const rr = e.target.closest('[data-rg-rerun]');
+    if (rr) {
+      const gp = rr.closest('.rg-group');
+      const gid = gp && gp.getAttribute('data-rg-group');
+      const g = rgState.groups.filter(x => x.groupId === gid)[0];
+      const skill = g && g.wish && g.wish.skill;
+      if (!skill) return;
+      // 必填参数得带上次的实参：技能定义里只有占位符，光有定义起不来。
+      const firstEv = (g.events || [])[0];
+      const params = (firstEv && firstEv.detail && firstEv.detail.input) || {};
+      rr.disabled = true; rr.textContent = '派中…';
+      fetch('/plugins/thinking-space/skill-rerun', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ skill, params, wish: (g.wish && g.wish.text) || '' })
+      }).then(r => r.json()).then(r => {
+        if (r && r.ok) {
+          delete rgState.dirty[gid];
+          if (r.status && r.status !== 'ok' && r.status !== 'empty') {
+            rr.disabled = false; rr.textContent = '没跑起来'; rr.title = r.error || r.status;
+          } else {
+            rr.textContent = '已重跑';
+            // 重绘一次：徽章和按钮该下去，别让「派中…」卡到下一拍轮询。
+            repaintRunGroups();
+          }
+        }
+        else { rr.disabled = false; rr.textContent = '重跑失败'; rr.title = (r && r.error) || ''; }
+      }).catch(err => { rr.disabled = false; rr.textContent = '重跑失败'; rr.title = (err && err.message) || ''; });
       return;
     }
     if (e.target.closest('[data-rg-refresh]')) { rgState.meta = '读中…'; repaintRunGroups(); loadRunGroups(); return; }

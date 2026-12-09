@@ -3327,6 +3327,40 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   };
   ctx.web.api("/plugins/thinking-space/step-get", stepGetHandler);
 
+  // 改完参数后从画布重跑整条技能。技能可能带写操作，用户点按钮本身算授权。
+  const skillRerunHandler = async (req: any, res: any) => {
+    const sendJson = (status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    if (String(req.method ?? "POST").toUpperCase() !== "POST") return sendJson(405, { ok: false, error: "只支持 POST。" });
+    try {
+      const body: any = await readPayload(req, 8192);
+      const pick = (k: string) => (typeof body?.get === "function" ? body.get(k) : body?.[k]);
+      const skillId = String(pick("skill") ?? "").trim();
+      const wish = String(pick("wish") ?? "").trim().slice(0, 200);
+      let given = pick("params");
+      if (typeof given === "string") { try { given = JSON.parse(given); } catch { given = null; } }
+      const params = record(given) ? given : {};
+      if (!skillId) return sendJson(400, { ok: false, error: "缺 skill。" });
+      const store = await readStore();
+      if (!store.skills.some(item => item.id === skillId)) return sendJson(404, { ok: false, error: "技能库里没有 " + skillId });
+      const raw: any = await ctx.tools.call("space_run", {
+        id: skillId,
+        params,
+        ...(wish ? { wish } : {}),
+        confirmSideEffects: true,
+        via: "self",
+      } as any, { permission: "ask", origin: { plugin: "thinking-space", action: "canvas_rerun" } } as any);
+      const result = raw && record(raw) && Object.hasOwn(raw, "result") ? (raw as any).result : raw;
+      const runId = result && record(result) && typeof result.runId === "string" ? result.runId : "";
+      return sendJson(200, { ok: true, runId, status: (result && (result as any).status) || "", error: (result && (result as any).error) || "" });
+    } catch (error) {
+      return sendJson(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  ctx.web.api("/plugins/thinking-space/skill-rerun", skillRerunHandler);
+
   ctx.web.page("/plugins/thinking-space/groups", async (_req: any, res: any) => {
     try {
       const body = readFileSync(join(here, "sub", "canvas", "groups.html"), "utf8");
