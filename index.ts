@@ -2146,15 +2146,16 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     saveQueue = pending;
     return pending;
   }
-  ctx.tools.register<{ executor?: string; task?: string; expect?: string; timeout?: number }>({
+  ctx.tools.register<{ executor?: string; task?: string; expect?: string; timeout?: number; sandbox?: string }>({
     name: "event_dispatch", displayName: "事件", danger: "ask",
-    description: "派一件事给外部执行者去做，等它做完，产出统一整形为 ok / summary / artifacts / error / ms。下游可以用这一步的 summary 当文本吃。可选执行者：marvis（小马，同步等）、antigravity（Gemini，同步等）。codex 是后台派发、不会等结果，这一档还没接。",
+    description: "派一件事给外部执行者去做，等它做完，产出统一整形为 ok / summary / artifacts / error / ms。下游可以用这一步的 summary 当文本吃。可选执行者：marvis（小马，同步等）、antigravity（Gemini，同步等）、codex（前辈，派出去后轮询到它跑完，取它最后那段回答）。",
     schema: { type: "object", additionalProperties: false,
       properties: {
         executor: { type: "string", enum: ["marvis", "antigravity", "codex", "local"], description: "谁去做" },
         task: { type: "string", description: "一句话说清要它做什么" },
         expect: { type: "string", description: "可选。什么算做完，会附在任务后面" },
         timeout: { type: "number", description: "可选。最多等多少秒，默认 180" },
+        sandbox: { type: "string", enum: ["read-only", "workspace-write"], description: "可选。只对 codex 生效，默认 workspace-write" },
       }, required: ["executor", "task"] },
     async run(args) {
       const started = Date.now();
@@ -2171,10 +2172,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         marvis: { tool: "marvis_run", label: "小马", args: { prompt, timeout_seconds: seconds } },
         antigravity: { tool: "antigravity_run", label: "Gemini", args: { prompt, timeout_seconds: seconds } },
       };
-      if (executor === "codex") return out(false, "", "codex_run 是后台派发，不会等于跑完；要等结果的活请用 marvis 或 antigravity。");
       if (executor === "local") return out(false, "", "本机手这一档还没接：它没有「收一句 prompt 返文本」的口。");
       const route = routes[executor];
-      if (!route) return out(false, "", "不认识的执行者：" + executor + "。可选 marvis / antigravity。");
+      if (!route && executor !== "codex") return out(false, "", "不认识的执行者：" + executor + "。可选 marvis / antigravity / codex。");
       // 派出去就先在统一任务表登记一条，事件组那页才看得见「谁在处理」。
       let taskId: string | null = null;
       try {
@@ -2185,6 +2185,55 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       } catch { /* 登记失败不影响派活 */ }
       let okay = false;
       try {
+        if (executor === "codex") {
+          const want = typeof args?.sandbox === "string" ? args.sandbox : "";
+          const box = want === "read-only" ? "read-only" : "workspace-write";
+          const hit: any = await ctx.tools.call("codex_run", { prompt: task, sandbox: box } as any, { permission: "full" } as any);
+          // ctx.tools.call 回来的常是「一层回执再包一层 JSON 字符串」，剥到看见 run_id 为止。
+          const peel = (v: any): any => {
+            if (typeof v !== "string") return null;
+            try { const q = JSON.parse(v); return q && typeof q === "object" ? q : null; } catch { return null; }
+          };
+          let fired: any = hit;
+          if (typeof fired === "string") fired = peel(fired) ?? fired;
+          if (fired && typeof fired === "object" && typeof fired.run_id !== "string") {
+            for (const k of ["content", "text", "result", "answer"]) {
+              const deep = peel((fired as any)[k]);
+              if (deep) { fired = deep; break; }
+            }
+          }
+          const runId = fired && typeof fired.run_id === "string" ? fired.run_id : "";
+          if (!runId) return out(false, "", "codex_run 没回 run_id：" + JSON.stringify(fired ?? hit ?? null).slice(0, 300));
+          // 它是另一个进程，不回调这边，只能轮询它自己的 runs 目录：meta 的 ended，或者收尾才写的 last.txt。
+          const runDir = resolve(here, "..", "codex", "data", "runs", runId);
+          const lastPath = join(runDir, "last.txt");
+          const deadline = Date.now() + seconds * 1000;
+          while (Date.now() < deadline) {
+            await new Promise(r => setTimeout(r, 1500));
+            const metaPath = join(runDir, "meta.json");
+            const metaRaw = existsSync(metaPath) ? readFileSync(metaPath, "utf8") : "";
+            let meta: any = null;
+            try { meta = metaRaw ? JSON.parse(metaRaw) : null; } catch { meta = null; }
+            const ended = !!meta && typeof meta.ended === "number";
+            // last.txt 是 codex exec -o 起手就建的空文件，内容要收尾才写；拿「存在」当跑完会立刻读到空串。
+            const hasText = existsSync(lastPath) && readFileSync(lastPath, "utf8").trim().length > 0;
+            if (!ended && !hasText) continue;
+            // 收尾那一刻文件可能还没写完，读到连续两次一样再收。
+            let text = "";
+            for (let i = 0; i < 4; i++) {
+              const cur = existsSync(lastPath) ? readFileSync(lastPath, "utf8") : "";
+              if (cur && cur === text) break;
+              text = cur || text;
+              await new Promise(r => setTimeout(r, 400));
+            }
+            const body = text.trim();
+            okay = true;
+            if (!body) return out(true, "前辈做完了，没有留下回文字。", null);
+            const tail = body.length > 800 ? body.slice(-800) : body;
+            return out(true, tail, null, [{ kind: "text", text: tail }]);
+          }
+          return out(false, "", "前辈还在跑（run_id=" + runId + "），等了 " + seconds + " 秒没等到。稍后用 codex_tail 取。");
+        }
         const raw: any = await withTimeout(
           // 外层这个节点本身是 ask，用户已经确认过一次；这里把那次确认转发给被派的工具，
           // 否则会二次征询，而技能链跑在非交互上下文里，审批请求直接变成失败。
