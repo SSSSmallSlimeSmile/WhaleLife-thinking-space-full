@@ -2891,7 +2891,7 @@ function rgBody() {
             const msg = ready ? '' : (defErr ? '取不到技能定义，不能写回' : '读定义中…');
             html += '<div class="rg-detail">' + errHtml + '<h4>入参 ' + safe(ev.id) + ' · 技能定义</h4>' +
               '<textarea class="rg-edit" spellcheck="false" data-rg-edit data-skill="' + safe(editSkill) + '" data-step="' + safe(ev.id) + '"' + (ready ? '' : ' disabled') + '>' + safe(pretty) + '</textarea>' +
-              '<div class="rg-edit-row"><button type="button" class="rg-save" data-rg-save' + (ready ? '' : ' disabled') + '>保存到技能</button>' +
+              '<div class="rg-edit-row"><button type="button" class="rg-save" data-rg-save' + (ready ? '' : ' disabled') + '>写回技能定义</button>' +
               '<span class="rg-edit-msg' + (defErr ? ' bad' : '') + '" data-rg-msg>' + safe(msg) + '</span></div>' +
               '<h4>回执</h4>' + rgKv(ev.detail && ev.detail.output) +
               '</div>';
@@ -2997,7 +2997,7 @@ function rgGroupBody(g) {
         const msg = ready ? '' : (defErr ? '取不到技能定义，不能写回' : '读定义中…');
         html += '<div class="rg-detail">' + errHtml + '<h4>入参 ' + safe(ev.id) + ' · 技能定义</h4>' +
           '<textarea class="rg-edit" spellcheck="false" data-rg-edit data-skill="' + safe(editSkill) + '" data-step="' + safe(ev.id) + '"' + (ready ? '' : ' disabled') + '>' + safe(pretty) + '</textarea>' +
-          '<div class="rg-edit-row"><button type="button" class="rg-save" data-rg-save' + (ready ? '' : ' disabled') + '>保存到技能</button>' +
+          '<div class="rg-edit-row"><button type="button" class="rg-save" data-rg-save' + (ready ? '' : ' disabled') + '>写回技能定义</button>' +
           '<span class="rg-edit-msg' + (defErr ? ' bad' : '') + '" data-rg-msg>' + safe(msg) + '</span></div>' +
           '<h4>回执</h4>' + rgKv(ev.detail && ev.detail.output) + '</div>';
       } else {
