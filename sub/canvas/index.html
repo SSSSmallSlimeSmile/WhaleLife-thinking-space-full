@@ -363,6 +363,25 @@ button.market-entry{background:transparent}
 .io-row input,.io-row select{min-width:0;flex:1 1 auto}
 .io-row input[name$="-custom"]{flex:0 1 110px}
 .io-editor>button{margin-top:2px;font-size:12px}
+
+/* ---- 事件组两栏（左列表 · 右流程板） ---- */
+.fb-shell{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;align-items:start;padding:8px 14px 24px}
+.fb-side{position:sticky;top:6px;display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 96px);padding:10px;border:1px solid var(--rg-line);border-radius:10px;overflow:auto}
+.fb-panel{min-width:0;display:flex;flex-direction:column;gap:8px}
+.fb-bar-mini{display:flex;align-items:center;gap:8px;margin:0}
+.fb-bar-mini h1{font-size:14px;margin:0;letter-spacing:.02em}
+.rg-list{display:flex;flex-direction:column;gap:4px}
+.rg-row{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 9px;border-radius:8px;border:1px solid transparent;border-left:2px solid transparent;cursor:pointer;opacity:.8;transition:background .15s ease,opacity .15s ease}
+.rg-row:hover{opacity:1;background:rgba(127,127,127,.10)}
+.rg-row.is-active{opacity:1;font-weight:600;border-color:var(--rg-line);border-left-color:var(--rg-fg,currentColor);background:linear-gradient(160deg,rgba(127,127,127,.14),rgba(127,127,127,.04));box-shadow:0 1px 2px rgba(0,0,0,.10),0 6px 16px -8px rgba(0,0,0,.32)}
+.rg-row-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rg-row-meta{font-size:11px;opacity:.66;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rg-panel-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fb-panel .rg-cv-body{max-width:100%;overflow:auto}
+.fb-hint{display:block;line-height:1.55;opacity:.62}
+.rg-row-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.rg-row-sub{font-size:10px;font-weight:400;opacity:.55;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:900px){.fb-shell{grid-template-columns:1fr}.fb-side{position:static;max-height:none}}
 </style>
 <style>
 /* ---- 事件组（实时，2.5D 卡片）---- */
@@ -2670,7 +2689,7 @@ function changeTab(id){
   active=id;recordRecentFlow(id);persist();render();
 }
 /* ---- 运行记录：L1 事件组（许愿 → 事件 → 工具流）---- */
-const rgState = { groups: [], open: {}, why: {}, sel: {}, selNode: {}, cvOpen: {}, defs: {}, defErr: {}, defLoading: {}, dirty: {}, at: '', meta: '还没拉', loading: false, error: '' };
+const rgState = { selGroup: '', groups: [], open: {}, why: {}, sel: {}, selNode: {}, cvOpen: {}, defs: {}, defErr: {}, defLoading: {}, dirty: {}, at: '', meta: '还没拉', loading: false, error: '' };
 function rgFmt(ms) {
   if (!Number.isFinite(ms)) return '—';
   return ms < 1000 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(1) + 's';
@@ -2706,16 +2725,16 @@ function rgKv(obj) {
 }
 /** 当时的画布：把 trace 里的 canvas 快照画成只读的节点图。
  *  节点状态取自这次跑过的步骤（同 id 对上），没对上的就是「没跑到」。 */
-function rgCanvas(g) {
+function rgCanvas(g, forceOpen) {
   const cv = g.canvas;
   if (!cv) return '';
-  const open = !!rgState.cvOpen[g.groupId];
+  const open = !!forceOpen || !!rgState.cvOpen[g.groupId];
   const nodes = Array.isArray(cv.nodes) ? cv.nodes : [];
   const edges = Array.isArray(cv.edges) ? cv.edges : [];
   const hour = (() => { const d = new Date(cv.at); return isNaN(d) ? '' : ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); })();
   let out = '<div class="rg-canvas' + (open ? ' open' : '') + '" data-rg-cv="' + safe(g.groupId) + '">' +
     '<div class="rg-canvas-head"><span class="rg-cv-title">当时的画布 · ' + nodes.length + ' 个节点' + (hour ? ' · ' + hour : '') + '</span>' +
-    '<button type="button" class="rg-cv-toggle" data-rg-cv-toggle="1">' + (open ? '收起画布' : '展开画布') + '</button></div>';
+    (forceOpen ? '' : '<button type="button" class="rg-cv-toggle" data-rg-cv-toggle="1">' + (open ? '收起画布' : '展开画布') + '</button>') + '</div>';
   if (!open) return out + '</div>';
   if (!nodes.length) return out + '<div class="rg-cv-body"><div class="rg-cv-none">这张图上没有节点。</div></div></div>';
 
@@ -2892,6 +2911,108 @@ function rgBody() {
     return html + '</section>';
   }).join('');
 }
+
+/* ---- 两栏：左列表 · 右流程板 ---- */
+// 左栏一行摘要。原来一页里堆着所有组卡，展开一个就把别的挤到屏幕外；
+// 两栏之后左栏只留「哪一组、成没成、几步、多久」，细节全交给右栏。
+function rgListHtml() {
+  const gs = rgState.groups || [];
+  if (rgState.error) return '<div class="rg-empty">读不到：' + safe(rgState.error) + '</div>';
+  if (!gs.length) return '<div class="rg-empty">还没有回执。跑一条技能，这里就会出现。</div>';
+  // 没有选中过、或选中的那一组被挤掉（超过保留上限）时，退回最新一条。
+  ensureRgSel();
+  return gs.map(g => {
+    const total = (g.totals && g.totals.ms) || 0;
+    const on = rgState.selGroup === g.groupId;
+    return '<div class="rg-row' + (on ? ' is-active' : '') + (g.live ? ' live' : '') + '" data-rg-row="' + safe(g.groupId) + '" role="button" tabindex="0">' +
+      '<span class="rg-dot ' + safe(g.status || 'ok') + '"></span>' +
+      '<span class="rg-row-main"><span class="rg-row-name" title="' + safe((g.wish && g.wish.text) || g.title) + '">' + safe(g.title) + '</span>' +
+      '<span class="rg-row-sub">' + safe(((g.wish && g.wish.text) || '').slice(0, 60)) + '</span></span>' +
+      '<span class="rg-row-meta">' + (g.totals ? g.totals.steps : 0) + '步' +
+      (g.totals && g.totals.failed ? ' · ' + g.totals.failed + '败' : '') + ' · ' + rgFmt(total) + '</span></div>';
+  }).join('');
+}
+function ensureRgSel() {
+  const gs = rgState.groups || [];
+  if (!gs.length) return;
+  if (rgState.selGroup && gs.some(g => g.groupId === rgState.selGroup)) return;
+  rgState.selGroup = gs[0].groupId;
+}
+function rgPanelHtml() {
+  if (rgState.error) return '<div class="rg-empty">读不到：' + safe(rgState.error) + '</div>';
+  const gs = rgState.groups || [];
+  if (!gs.length) return '<div class="rg-empty">还没有回执。左边还空着。</div>';
+  ensureRgSel();
+  const g = gs.filter(x => x.groupId === rgState.selGroup)[0];
+  if (!g) return '<div class="rg-empty">这一组不在了。</div>';
+  const total = (g.totals && g.totals.ms) || 0;
+  const dirty = g.live || !rgState.dirty[g.groupId] || !g.wish || !g.wish.skill
+    ? '' : '<span class="rg-dirty">定义已改</span><button type="button" class="rg-rerun" data-rg-rerun>重跑</button>';
+  let html = '<div class="rg-panel-head"><span class="rg-dot ' + safe(g.status || 'ok') + '"></span>' +
+    '<span class="rg-title">' + safe(g.title) + '</span>' +
+    (g.live ? '<span class="rg-live">运行中</span>' : '') + dirty +
+    '<span class="rg-gmeta">' + (g.totals ? g.totals.steps : 0) + ' 步 · ' + rgFmt(total) + ' · ' + safe(g.groupId) + '</span></div>' +
+    '<div class="rg-wish">许愿：<b>' + safe((g.wish && g.wish.text) || '') + '</b></div>';
+  if (g.error) {
+    const whyOpen = !!rgState.why[g.groupId];
+    html += '<div class="rg-why' + (whyOpen ? ' open' : '') + '"' + (whyOpen ? '' : ' title="' + safe(g.error) + '"') + '>' +
+      '<span class="txt">' + safe(g.error) + '</span>' +
+      '<button type="button" data-rg-why="' + safe(g.groupId) + '">' + (whyOpen ? '收起' : '看全文') + '</button></div>';
+  }
+  // 右栏的板子总是展开：它本来就是这一栏的主角，不必再点一次。
+  html += rgCanvas(g, true);
+  html += rgGroupBody(g);
+  return html;
+}
+function rgGroupBody(g) {
+  const total = (g.totals && g.totals.ms) || 0;
+  let html = '<div class="rg-chain">';
+  (g.events || []).forEach((ev, i) => {
+    if (i) html += '<div class="rg-arrow">→</div>';
+    const pct = total ? Math.max(4, Math.round(ev.ms / total * 100)) : 4;
+    const sel = rgState.sel[g.groupId] === ev.id ? ' sel' : '';
+    html += '<div class="rg-ev s-' + safe(ev.status) + sel + '" data-rg-event="' + safe(ev.id) + '">' +
+      '<div class="t"><span class="rg-dot ' + safe(ev.status || 'ok') + '"></span>' +
+      '<span class="tool">' + safe(ev.tool) + '</span><span class="ms">' + rgFmt(ev.ms) + '</span></div>' +
+      '<div class="plug">' + safe(ev.plugin) + ' · ' + rgStatusCN(ev.status) + '</div>' +
+      '<div class="bar"><i style="width:' + pct + '%"></i></div></div>';
+  });
+  html += '</div>';
+  const sid = rgState.sel[g.groupId];
+  if (sid) {
+    const ev = (g.events || []).filter(x => x.id === sid)[0];
+    if (ev) {
+      const editSkill = g.source === 'skill' && g.wish && g.wish.skill;
+      const errHtml = ev.error ? '<h4>错误</h4><div class="rg-kv"><span class="k">错误</span>' +
+        '<span class="v" style="color:var(--rg-failed)">' + safe(ev.error) + '</span></div>' : '';
+      if (editSkill) {
+        const defKey = g.groupId + '|' + ev.id;
+        const def = rgState.defs[defKey];
+        const defErr = rgState.defErr[defKey];
+        const ready = def !== undefined;
+        const src = ready ? def : ((ev.detail && ev.detail.input) || {});
+        const pretty = JSON.stringify(src, null, 2);
+        if (!ready && !defErr) rgFetchDef(defKey, editSkill, ev.id);
+        const msg = ready ? '' : (defErr ? '取不到技能定义，不能写回' : '读定义中…');
+        html += '<div class="rg-detail">' + errHtml + '<h4>入参 ' + safe(ev.id) + ' · 技能定义</h4>' +
+          '<textarea class="rg-edit" spellcheck="false" data-rg-edit data-skill="' + safe(editSkill) + '" data-step="' + safe(ev.id) + '"' + (ready ? '' : ' disabled') + '>' + safe(pretty) + '</textarea>' +
+          '<div class="rg-edit-row"><button type="button" class="rg-save" data-rg-save' + (ready ? '' : ' disabled') + '>保存到技能</button>' +
+          '<span class="rg-edit-msg' + (defErr ? ' bad' : '') + '" data-rg-msg>' + safe(msg) + '</span></div>' +
+          '<h4>回执</h4>' + rgKv(ev.detail && ev.detail.output) + '</div>';
+      } else {
+        html += '<div class="rg-detail">' + errHtml +
+          '<h4>入参 ' + safe(ev.id) + '</h4>' + rgKv(ev.detail && ev.detail.input) +
+          '<h4>回执</h4>' + rgKv(ev.detail && ev.detail.output) + '</div>';
+      }
+    } else {
+      const nd = ((g.canvas && g.canvas.nodes) || []).filter(x => x.id === sid)[0];
+      html += '<div class="rg-detail"><h4>这一步没有调用记录</h4><div class="rg-kv">' +
+        '<span class="k">节点</span><span class="v">' + safe(nd ? nd.name : sid) + '</span>' +
+        '<span class="k">状态</span><span class="v">' + rgStatusCN((nd && nd.status) || 'miss') + ' · 这次没轮到它，所以没有入参和回执</span></div></div>';
+    }
+  }
+  return html;
+}
 function rgFetchDef(key, skill, step) {
   if (rgState.defLoading[key]) return;
   rgState.defLoading[key] = true;
@@ -2928,10 +3049,15 @@ function rgSelectNode(gid, key, nodeId, refocusNodeId) {
 }
 function repaintRunGroups() {
   if (active !== 'run-groups' && active !== 'live-events') return;
-  if (!main.querySelector('[data-rg-root]')) return;
+  const list = main.querySelector('[data-rg-list]');
+  const panel = main.querySelector('[data-rg-panel]');
+  if (!list && !panel) return;
   const y = window.scrollY;
-  const root = main.querySelector('.rg-wrap .rg-root');
-  if (root) root.innerHTML = rgBody();
+  if (list) list.innerHTML = rgListHtml();
+  if (panel) panel.innerHTML = rgPanelHtml();
+  // 旧的单页结构还在（renderRunGroups 那条老路），它用 .rg-root；两栏之后两者都存在时就地兼容。
+  const root = main.querySelector('.rg-root');
+  if (root && !list && !panel) root.innerHTML = rgBody();
   const meta = main.querySelector('[data-rg-meta]');
   if (meta) meta.textContent = rgState.meta;
   rgSyncWhyButtons();
@@ -3017,16 +3143,17 @@ function leLoad(){
     });
 }
 function renderEvents(){
-  main.innerHTML='<section class="rg-wrap le-wrap"><div class="rg-bar"><h1>事件组</h1>' +
-    '<span class="rg-meta" data-le-meta>'+safe(leState.meta)+'</span>' +
-    '<button type="button" data-le-refresh>刷新</button>' +
-    '<span class="rg-sub">上面是此刻正在跑的事（超过 5 分钟没动静的标「可能已死」）；下面每一组是一次已经发生的事，展开看每一步。</span></div>' +
-    '<div class="le-row" data-le-row></div>' +
-    '<div class="le-sec"><h2>已发生的事件组</h2>' +
-    '<span class="rg-meta" data-rg-meta>'+safe(rgState.meta)+'</span>' +
-    '<button type="button" data-rg-refresh>刷新</button>' +
-    '<span class="rg-sub">点一组展开它的事件，点一次事件看它吃了什么、回了什么。</span></div>' +
-    '<div class="rg-root" data-rg-root>'+rgBody()+'</div></section>';
+  main.innerHTML='<section class="fb-shell rg-wrap">' +
+    '<div class="fb-side">' +
+      '<div class="fb-running"><div class="rg-meta" data-le-meta>'+safe(leState.meta)+'</div>' +
+      '<div class="le-row" data-le-row></div></div>' +
+      '<div class="rg-bar fb-bar-mini"><h1>事件组</h1><button type="button" data-le-refresh>刷新</button>' +
+      '<button type="button" data-rg-refresh>刷新组</button></div>' +
+      '<span class="rg-meta" data-rg-meta>'+safe(rgState.meta)+'</span>' +
+      '<div class="rg-list" data-rg-list>'+rgListHtml()+'</div>' +
+      '<span class="rg-sub fb-hint">左栏选一组，右栏看它这一趟怎么走的。点节点看那一步吃了什么、回了什么。</span>' +
+    '</div>' +
+    '<div class="fb-panel" data-rg-panel>'+rgPanelHtml()+'</div></section>';
   main.querySelector('[data-le-refresh]').addEventListener('click',()=>leLoad());
   bindRunGroupEvents();
   rgSyncWhyButtons();
@@ -3047,6 +3174,12 @@ function rgHeaderHtml() {
 function bindRunGroupEvents() {
   const root = main.querySelector('.rg-wrap') || main;
   root.addEventListener('click', e => {
+    const row = e.target.closest('[data-rg-row]');
+    if (row) {
+      const gid = row.getAttribute('data-rg-row');
+      if (gid && gid !== rgState.selGroup) { rgState.selGroup = gid; repaintRunGroups(); }
+      return;
+    }
     const whyBtn = e.target.closest('[data-rg-why]');
     if (whyBtn) {
       const gid = whyBtn.getAttribute('data-rg-why');
@@ -3139,8 +3272,10 @@ function bindRunGroupEvents() {
     }
     const cvn = e.target.closest('[data-rg-cvnode]');
     if (cvn) {
-      const gp = cvn.closest('.rg-group');
-      rgSelectNode(gp && gp.getAttribute('data-rg-group'), cvn.getAttribute('data-rg-evkey') || cvn.getAttribute('data-rg-cvnode'), cvn.getAttribute('data-rg-cvnode'));
+      // 两栏之后右栏是 .fb-panel，节点上面没有 .rg-group 了；取不到就退回当前选中那组。
+      const gp = cvn.closest('[data-rg-group]') || cvn.closest('[data-rg-panel]');
+      const gid0 = (gp && gp.getAttribute('data-rg-group')) || rgState.selGroup;
+      rgSelectNode(gid0, cvn.getAttribute('data-rg-evkey') || cvn.getAttribute('data-rg-cvnode'), cvn.getAttribute('data-rg-cvnode'), cvn.getAttribute('data-rg-cvnode'));
       return;
     }
     const gh = e.target.closest('.rg-ghead');
@@ -3152,7 +3287,8 @@ function bindRunGroupEvents() {
     }
     const ev = e.target.closest('.rg-ev');
     if (ev) {
-      const g = ev.closest('.rg-group').getAttribute('data-rg-group');
+      const evBox = ev.closest('[data-rg-group]') || ev.closest('[data-rg-panel]');
+      const g = (evBox && evBox.getAttribute('data-rg-group')) || rgState.selGroup;
       const id = ev.getAttribute('data-rg-event');
       rgState.sel[g] = rgState.sel[g] === id ? null : id;
       rgState.selNode[g] = null;
@@ -3161,11 +3297,19 @@ function bindRunGroupEvents() {
   });
   root.addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
+    const krow = e.target.closest('[data-rg-row]');
+    if (krow) {
+      e.preventDefault();
+      const gid = krow.getAttribute('data-rg-row');
+      if (gid && gid !== rgState.selGroup) { rgState.selGroup = gid; repaintRunGroups(); }
+      return;
+    }
     const cvn = e.target.closest('[data-rg-cvnode]');
     if (!cvn) return;
     e.preventDefault();
-    const gp = cvn.closest('.rg-group');
-    rgSelectNode(gp && gp.getAttribute('data-rg-group'), cvn.getAttribute('data-rg-evkey') || cvn.getAttribute('data-rg-cvnode'), cvn.getAttribute('data-rg-cvnode'), cvn.getAttribute('data-rg-cvnode'));
+    const gp = cvn.closest('[data-rg-group]') || cvn.closest('[data-rg-panel]');
+    const gidK = (gp && gp.getAttribute('data-rg-group')) || rgState.selGroup;
+    rgSelectNode(gidK, cvn.getAttribute('data-rg-evkey') || cvn.getAttribute('data-rg-cvnode'), cvn.getAttribute('data-rg-cvnode'), cvn.getAttribute('data-rg-cvnode'));
   });
 }
 function renderRunGroups() {
