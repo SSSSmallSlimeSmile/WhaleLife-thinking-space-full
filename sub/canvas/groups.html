@@ -57,18 +57,24 @@ main{padding:16px 20px 60px;max-width:1180px;margin:0 auto}
 .kv .v:after{}
 .more{font-size:11px;color:var(--mute);margin-left:4px;cursor:pointer;user-select:none}
 .empty{padding:36px 0;text-align:center;color:var(--mute)}
+.srcs{margin-left:auto;display:flex;gap:4px}
+.srcbtn{background:transparent;border:1px solid var(--line);color:var(--mute);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer}
+.srcbtn.on{color:inherit;border-color:currentColor;font-weight:600}
+.src{margin-left:6px;font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
 </style>
 </head>
 <body>
 <header>
   <h1>事件组</h1>
   <span class="sub" id="meta">还没拉</span>
-  <button id="refresh" style="margin-left:auto">刷新</button>
+  <span class="srcs" id="srcs"><button class="srcbtn on" data-src="all">全部</button><button class="srcbtn" data-src="skill">技能</button><button class="srcbtn" data-src="execution">对话</button></span>
+  <button id="refresh">刷新</button>
 </header>
 <main id="root"><div class="empty">读中…</div></main>
 <script>
-var URL='/plugins/thinking-space/traces';
-var state={groups:[],open:{},sel:{},at:''};
+var URL_A='/plugins/thinking-space/traces';
+var URL_B='/plugins/thinking-space/conversations?limit=8';
+var state={groups:[],open:{},sel:{},at:'',src:'all'};
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function fmt(ms){ if(!isFinite(ms)) return '—'; return ms<1000? Math.round(ms)+'ms' : (ms/1000).toFixed(1)+'s'; }
 function statusCN(s){return {ok:'成功',failed:'失败',uncertain:'结果不明',skipped:'跳过',blocked:'缺前置',empty:'没数据'}[s]||s;}
@@ -95,16 +101,27 @@ function kvBlock(obj){
 }
 function render(){
   var root=document.getElementById('root');
-  if(!state.groups.length){ root.innerHTML='<div class="empty">还没有回执。跑一条技能，这里就会出现。</div>'; return; }
+  var hidden=0;
+  var list=state.groups.filter(function(g){
+    if(state.src!=='all'&&(g.source||'skill')!==state.src) return false;
+    // 事件组这一页只看有工具调用的；纯对话轮次（0 次调用、已结束）不占行，计数在标题栏说明。
+    if(g.source==='execution'&&!(g.events||[]).length&&g.status!=='running'){ hidden++; return false; }
+    return true;
+  });
+  var metaEl=document.getElementById('meta');
+  if(metaEl){ metaEl.setAttribute('data-hidden', String(hidden));
+    metaEl.textContent=(metaEl.textContent||'').replace(/ · 隐藏 \d+ 轮无调用$/,'')+(hidden?' · 隐藏 '+hidden+' 轮无调用':''); }
+  if(!list.length){ root.innerHTML='<div class="empty">'+(state.groups.length?'这一档还没有记录。':'还没有回执。跑一条技能，这里就会出现。')+'</div>'; return; }
   var html='';
-  state.groups.forEach(function(g){
+  list.forEach(function(g){
     var open=!!state.open[g.groupId];
     var total=g.totals&&g.totals.ms||0;
     html+='<section class="group" data-group="'+esc(g.groupId)+'">';
     html+='<div class="ghead">'+
       '<span class="dot '+(g.status||'ok')+'"></span>'+
       '<span class="gtitle">'+esc(g.title)+'</span>'+
-      '<span class="sub">'+g.totals.steps+' 步'+(g.totals.failed?' · '+g.totals.failed+' 失败':'')+'</span>'+
+      '<span class="src">'+(g.source==='execution'?'对话':'技能')+'</span>'+
+      '<span class="sub">'+g.totals.steps+(g.source==='execution'?' 次调用':' 步')+(g.totals.failed?' · '+g.totals.failed+' 失败':'')+(g.dropped?' · 还有 '+g.dropped+' 条未画':'')+'</span>'+
       '<span class="gmeta">'+fmt(total)+' · '+esc(g.groupId)+'</span></div>';
     html+='<div class="wish">许愿：<b>'+esc(g.wish&&g.wish.text||'')+'</b></div>';
     if(open){
@@ -136,18 +153,29 @@ function render(){
   root.innerHTML=html;
 }
 function load(){
-  document.getElementById('meta').textContent='读中…';
-  fetch(URL,{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null;}).then(function(d){
-    if(!d||!d.ok){document.getElementById('meta').textContent='读不到：'+(d&&d.error||'接口没回');return;}
-    state.groups=d.groups||[]; state.at=d.at||'';
+  var meta=document.getElementById('meta');
+  Promise.all([
+    fetch(URL_A,{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;}),
+    fetch(URL_B,{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;})
+  ]).then(function(res){
+    var a=res[0], b=res[1];
+    if(!a&&!b){ meta.textContent='读不到：两个接口都没回'; return; }
+    var skills=(a&&a.ok&&a.groups)||[];
+    var execs=(b&&b.ok&&b.groups)||[];
+    state.groups=skills.concat(execs);
+    state.at=(a&&a.at)||(b&&b.at)||'';
     var q=new URLSearchParams(location.search);
     if(q.get('open')==='1'&&state.groups[0]) state.open[state.groups[0].groupId]=true;
     if(q.get('sel')&&state.groups[0]) state.sel[state.groups[0].groupId]=q.get('sel');
-    document.getElementById('meta').textContent=state.groups.length+' 组 · '+new Date(state.at).toLocaleTimeString();
+    meta.textContent=skills.length+' 条技能 · '+execs.length+' 轮对话 · '+new Date(state.at).toLocaleTimeString();
     render();
-  }).catch(function(e){document.getElementById('meta').textContent='请求失败：'+e.message;});
+  }).catch(function(e){ meta.textContent='请求失败：'+e.message; });
 }
 document.addEventListener('click',function(e){
+  var sb=e.target.closest('[data-src]');
+  if(sb){ state.src=sb.getAttribute('data-src');
+    document.querySelectorAll('#srcs .srcbtn').forEach(function(b){ b.classList.toggle('on', b===sb); });
+    render(); return; }
   var more=e.target.closest('[data-more]');
   if(more){ var v=more.parentNode; v.classList.toggle('open'); return; }
   var gh=e.target.closest('.ghead');

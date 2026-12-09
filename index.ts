@@ -4,7 +4,7 @@
  */
 import type { Context } from "whalelife";
 import { dirname, join, resolve } from "node:path";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** 展示用字段：日常版宿主认识 displayName，上游宿主没有。类型上补一次，
@@ -2846,6 +2846,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     return {
       groupId: t.runId,
       title: t.skill,
+      source: "skill",
       // 上游没有"许愿原话"这个字段，只能如实用技能名；不编造参数。
       wish: { text: `运行技能 ${t.skill}`, skill: t.skill },
       status: t.status,
@@ -2868,6 +2869,119 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       },
     };
   }
+  // 事件组第二来源：一轮对话 / 一次直连调用的执行档案（logs/executions 下的 jsonl）。
+  // 组结构与 traceToGroup 一致，另加 source 区分。档案里参数原文被抹成「临时参数不保存」，
+  // 所以 L2 的 input 只如实给 digest，不编造参数。
+  const executionsDir = resolve(here, "..", "..", "logs", "executions");
+  const EXEC_EVENT_LIMIT = 80;
+
+  function executionToGroup(file: string, id: string) {
+    let start: any = null;
+    let finish: any = null;
+    const pending = new Map<string, any>();
+    const events: any[] = [];
+    let sumMs = 0;
+    let dropped = 0;
+    for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+      if (!line) continue;
+      let row: any;
+      try { row = JSON.parse(line); } catch { continue; }
+      const kind = String(row?.kind ?? "");
+      const data = row?.data ?? {};
+      if (kind === "start") {
+        start = data;
+      } else if (kind === "tool_start") {
+        pending.set(String(data.call ?? ""), data);
+      } else if (kind === "tool_result") {
+        const begun = pending.get(String(data.call ?? "")) ?? {};
+        pending.delete(String(data.call ?? ""));
+        const ms = Number.isFinite(data.elapsed_ms) ? Number(data.elapsed_ms) : 0;
+        sumMs += ms;
+        if (events.length >= EXEC_EVENT_LIMIT) { dropped += 1; continue; }
+        const ok = data.ok === true;
+        events.push({
+          id: "c" + events.length,
+          tool: String(data.tool ?? ""),
+          plugin: String(begun.origin?.plugin ?? data.origin?.plugin ?? ""),
+          status: ok ? "ok" : "failed",
+          ms,
+          error: ok ? null : String(data.error ?? data.result?.error ?? "工具回执 ok=false"),
+          detail: {
+            input: {
+              arguments: String(begun.arguments ?? ""),
+              digest: String(begun.arguments_digest ?? "").slice(0, 12),
+              permission: String(data.permission ?? ""),
+            },
+            output: data.result ?? null,
+          },
+        });
+      } else if (kind === "finish") {
+        finish = data;
+      }
+    }
+    const trig = String(start?.trigger ?? "").replace(/\s+/g, " ").trim();
+    const direct = String(start?.kind ?? "") === "direct_tool";
+    const wishText = direct ? "直连调用 " + String(start?.tool ?? "") : (trig || "（这轮没有留下原话）");
+    const title = direct ? String(start?.tool ?? "直连调用") : (trig ? trig.slice(0, 40) : "（无题）");
+    const status = !finish ? "running" : (finish.status === "completed" ? "ok" : String(finish.status ?? "ok"));
+    const edges: { from: string; to: string; kind: "trigger" | "seq" }[] = [];
+    if (events.length) edges.push({ from: "wish", to: events[0].id, kind: "trigger" });
+    for (let i = 1; i < events.length; i += 1) edges.push({ from: events[i - 1].id, to: events[i].id, kind: "seq" });
+    return {
+      groupId: "x:" + id,
+      title,
+      wish: { text: wishText, kind: direct ? "direct_tool" : "conversation" },
+      source: "execution",
+      status,
+      dropped,
+      events,
+      edges,
+      totals: {
+        ms: Number.isFinite(finish?.elapsed_ms) ? Number(finish.elapsed_ms) : sumMs,
+        steps: events.length,
+        failed: events.filter((event: any) => event.status === "failed").length,
+      },
+    };
+  }
+
+  const conversationsHandler = async (req: any, res: any) => {
+    const sendJson = (status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    if (String(req.method ?? "GET").toUpperCase() !== "GET") return sendJson(405, { ok: false, error: "只支持 GET。" });
+    try {
+      if (!existsSync(executionsDir)) return sendJson(200, { ok: true, groups: [], note: "这台主机没有 logs/executions。" });
+      let want = Number(new URL(String(req.url ?? "/"), "http://x").searchParams.get("limit"));
+      if (!Number.isFinite(want) || want < 1) want = 8;
+      want = Math.min(Math.floor(want), 20);
+      const found: { file: string; id: string; at: number }[] = [];
+      for (const dir of readdirSync(executionsDir)) {
+        const dirPath = join(executionsDir, dir);
+        let dirStat: any;
+        try { dirStat = statSync(dirPath); } catch { continue; }
+        if (!dirStat.isDirectory()) continue;
+        let names: string[] = [];
+        try { names = readdirSync(dirPath); } catch { continue; }
+        for (const name of names) {
+          if (!name.endsWith(".jsonl")) continue;
+          const filePath = join(dirPath, name);
+          let fileStat: any;
+          try { fileStat = statSync(filePath); } catch { continue; }
+          found.push({ file: filePath, id: name.slice(0, -6), at: fileStat.mtimeMs });
+        }
+      }
+      found.sort((a, b) => b.at - a.at);
+      const groups: any[] = [];
+      for (const item of found.slice(0, want)) {
+        try { groups.push(executionToGroup(item.file, item.id)); } catch { /* 单个档案坏了不影响别的 */ }
+      }
+      return sendJson(200, { ok: true, at: new Date().toISOString(), scanned: found.length, groups });
+    } catch (error) {
+      return sendJson(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  };
+
   const tracesHandler = async (req: any, res: any) => {
     const sendJson = (status: number, body: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
@@ -2880,6 +2994,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   // ctx.web.api 只注册 POST，画布是 GET，所以两头都挂。
   ctx.web.page("/plugins/thinking-space/traces", tracesHandler, { title: "事件组", navigation: false });
   ctx.web.api("/plugins/thinking-space/traces", tracesHandler);
+  // 执行档案：同样两头挂，GET 走 page、POST 走 api（api 只注册 POST）。
+  ctx.web.page("/plugins/thinking-space/conversations", conversationsHandler, { title: "执行档案", navigation: false });
+  ctx.web.api("/plugins/thinking-space/conversations", conversationsHandler);
 
   // 事件组页面：自包含 HTML，读 /traces 轮询渲染。
   ctx.web.page("/plugins/thinking-space/groups", async (_req: any, res: any) => {
