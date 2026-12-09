@@ -222,6 +222,31 @@ async function readAgents(dir: string, now: number): Promise<LiveItem[]> {
   return items;
 }
 
+/** 同一个人、几乎同一时刻的两条登记，是同一件事的两个来源：
+ *  event_dispatch 自己写任务表，codex 插件又为 marvis/antigravity 写一条临时登记。
+ *  合并成一条，保留任务表那条（id 以 t- 开头，能带 step / wish）。 */
+const canonicalExec = (name: string) => (
+  { "小马": "marvis", "前辈": "codex", "Gemini": "antigravity", "本机手": "hands", "勘": "self" } as Record<string, string>
+)[name] ?? name;
+
+function collapse(items: LiveItem[]): LiveItem[] {
+  // 本机手跑 event_dispatch 这一格的时候，被派出去的那条已经在列表里了，别重复显示两张卡。
+  const wrappers = items.filter(item => item.executor === "self" && /^event_dispatch$/.test(item.title));
+  const dispatched = items.filter(item => item.kind === "dispatched");
+  const kept: LiveItem[] = [];
+  for (const item of items) {
+    const same = kept.find(other =>
+      canonicalExec(other.executor) === canonicalExec(item.executor) &&
+      Math.abs(other.startedAt - item.startedAt) < 3000);
+    if (!same) { kept.push(item); continue; }
+    const keepTaskRow = same.id.startsWith("t-") || item.id.startsWith("t-");
+    const winner = keepTaskRow === same.id.startsWith("t-") ? same : item;
+    kept[kept.indexOf(same)] = winner;
+  }
+  return kept.filter(item => !wrappers.includes(item) ||
+    !dispatched.some(other => Math.abs(other.startedAt - item.startedAt) < 10_000));
+}
+
 export async function buildLive({ tasksPath, executionsDir, codexRunsDir, agentsDir, now }: LiveOptions): Promise<{ items: LiveItem[] }> {
   const [tasks, codex, agents, sessions] = await Promise.all([
     readTasks(tasksPath, now),
@@ -242,5 +267,5 @@ export async function buildLive({ tasksPath, executionsDir, codexRunsDir, agents
       }
     }
   }
-  return { items: [...items.values()].sort((a, b) => b.startedAt - a.startedAt) };
+  return { items: collapse([...items.values()]).sort((a, b) => b.startedAt - a.startedAt) };
 }

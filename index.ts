@@ -2175,6 +2175,15 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       if (executor === "local") return out(false, "", "本机手这一档还没接：它没有「收一句 prompt 返文本」的口。");
       const route = routes[executor];
       if (!route) return out(false, "", "不认识的执行者：" + executor + "。可选 marvis / antigravity。");
+      // 派出去就先在统一任务表登记一条，事件组那页才看得见「谁在处理」。
+      let taskId: string | null = null;
+      try {
+        const reg: any = await tasks.tool.run({
+          action: "begin", kind: executor, title: task.slice(0, 40), wish: task, step: "已派出",
+        });
+        if (reg?.receipt?.ok && typeof reg.receipt.id === "string") taskId = reg.receipt.id;
+      } catch { /* 登记失败不影响派活 */ }
+      let okay = false;
       try {
         const raw: any = await withTimeout(
           // 外层这个节点本身是 ask，用户已经确认过一次；这里把那次确认转发给被派的工具，
@@ -2198,11 +2207,20 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           } catch { /* 不是合法 JSON，就当纯文本用 */ }
         }
         const clean = text.trim();
+        okay = true;
         if (!clean) return out(true, route.label + "做完了，没有回文字。", null);
         const clipped = clean.slice(0, 400);
         return out(true, clipped, null, [{ kind: "text", text: clipped }]);
       } catch (error) {
         return out(false, "", error instanceof Error ? error.message : String(error));
+      } finally {
+        if (taskId) {
+          try {
+            await tasks.tool.run({
+              action: "end", id: taskId, status: okay ? "done" : "failed", note: task.slice(0, 60),
+            });
+          } catch { /* 收尾失败不影响回执 */ }
+        }
       }
     },
   });
