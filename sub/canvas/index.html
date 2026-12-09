@@ -508,6 +508,11 @@ button.market-entry{background:transparent}
 .rg-cv-node.running .rg-cv-mark{color:var(--rg-ok)}
 @keyframes rgCvPulse{0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--rg-ok) 28%,transparent)}50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--rg-ok) 10%,transparent)}}
 .rg-cv-node .rg-cv-name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rg-cv-exec{margin-right:4px;font-weight:700}
+.rg-cv-exec.ev-marvis{color:#a855f7}
+.rg-cv-exec.ev-codex{color:#0ea5e9}
+.rg-cv-exec.ev-antigravity{color:#f59e0b}
+.rg-cv-exec.ev-unset{color:#8b93a7}
 .rg-cv-node .rg-cv-plug{font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rg-cv-node .rg-cv-mark{position:absolute;top:6px;right:7px;font-size:11px;font-weight:700;line-height:1}
 .rg-cv-node .rg-cv-ms{position:absolute;right:7px;bottom:4px;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;letter-spacing:.2px}
@@ -2836,13 +2841,19 @@ function rgCanvas(g, forceOpen) {
     const isRunning = runningId === n.id;
     if (isRunning) st = 'running';
     const mark = isRunning ? '⋯' : (MARK[st] || '');
+    const evTool = ev && ev.tool;
+    const evExec = evTool === 'event_dispatch' ? String(((ev.detail && ev.detail.input) || {}).executor || '').trim() : '';
+    const execMeta = evTool !== 'event_dispatch' ? null : ({ marvis: ['◆','小马','ev-marvis'], codex: ['▲','前辈','ev-codex'], antigravity: ['✦','Gemini','ev-antigravity'] }[evExec] || ['○','待定','ev-unset']);
+    const execSym = execMeta ? execMeta[0] : '';
+    const execName = execMeta ? '事件 · ' + execMeta[1] : '';
+    const execCls = execMeta ? execMeta[2] : '';
     const p = pos[n.id];
     // 选中记的是事件 id（这样链上那张卡也一起高亮）；没有对应事件的格子就记节点 id。
     const selKey = ev ? ev.id : n.id;
     const selHere = rgState.sel[g.groupId] === selKey && (!rgState.selNode[g.groupId] || rgState.selNode[g.groupId] === n.id);
     return '<div class="rg-cv-node ' + safe(st) + (selHere ? ' selected' : '') + '" data-rg-cvnode="' + safe(n.id) + '" data-rg-evkey="' + safe(selKey) + '" tabindex="0" role="button" aria-pressed="' + (selHere ? 'true' : 'false') + '" style="left:' + p.x + 'px;top:' + p.y + 'px" title="' + safe((ev && ev.ms != null ? rgFmt(ev.ms) + ' · ' : '') + rgStatusCN(st) + (ev && ev.error ? ' · ' + ev.error : '')) + '">' +
       '<span class="rg-cv-mark">' + mark + '</span>' +
-      '<div class="rg-cv-name" title="' + safe(n.name) + '">' + safe(n.name) + '</div>' +
+      '<div class="rg-cv-name" title="' + safe(execName || n.name) + '">' + (execSym ? '<span class="rg-cv-exec ' + execCls + '">' + execSym + '</span>' : '') + safe(execName || n.name) + '</div>' +
       (n.plugin ? '<div class="rg-cv-plug">' + safe(n.plugin) + '</div>' : '') +
       (n.ms != null && Number(n.ms) >= 0 && (n.status || st) !== 'miss' && (n.status || st) !== 'skipped'
         ? '<span class="rg-cv-ms">' + rgFmt(Number(n.ms)) + '</span>' +
