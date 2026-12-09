@@ -2749,6 +2749,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const callerPermission = args?.confirmSideEffects === true ? "full" : String((session as any)?.permission ?? "ask");
       const stepTimeout = (await readSettings()).stepTimeoutSeconds;
       let lastStatus: RunStatus = "ok";
+      // 无下游那一步「结果未知」之后还会继续跑独立步骤，会把 lastStatus 改成 ok。
+      // 单独记一笔，收尾时抬回来。
+      let sawUncertain = false;
       // 运行中就把当前进度写进 traces（覆盖同一个 runId 文件）：
       // 组里能看见跑到哪一步，不用等整条链跑完。画布快照跑完才抓，这里沿用旧的。
       let runningIndex = completed;
@@ -2935,6 +2938,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
                 track({ id: tag, tool: step.tool, plugin: step.plugin, status: alone, elapsedMs, input, output: null,
                   error: message, ...(attempts.length ? { attempts } : {}) });
                 lastStatus = alone;
+                if (alone === "uncertain") sawUncertain = true;
                 continue;
               }
               track({ id: tag, tool: step.tool, plugin: step.plugin, status: unsure, elapsedMs, input, output: null, error: message, ...(attempts.length ? { attempts } : {}) });
@@ -2991,13 +2995,17 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       // 全部步骤都被跳过，等于一步都没干成：不能报 skipped 让人以为没事，抬成 failed
       const allSkipped = steps.length > 0 && steps.every(item => item.status === "skipped");
       if (allSkipped) lastStatus = "failed";
-      const lastError = parallel ? steps.find(step => step.status === lastStatus && step.error)?.error : steps[steps.length - 1]?.error;
+      // 后面成了不等于前面那次也成了：先把不确定抬回来。
+      if (lastStatus === "ok" && sawUncertain) lastStatus = "uncertain";
+      const lastError = (parallel ? steps.find(step => step.status === lastStatus && step.error)?.error : steps[steps.length - 1]?.error)
+        ?? (sawUncertain ? steps.find(step => step.status === "uncertain" && step.error)?.error : undefined);
       await bumpStat(skill.id, lastStatus, lastError ?? "", (session as any)?.origin?.action === "web_run" ? "page" : (args?.via === "user" ? "user" : "self"));
       const result: RunResult & { staleDefinition?: boolean; definitionRevision?: number } = { status: lastStatus, runId, skill: skill.id, steps,
         ...checkpoint, ...snapshotFeed(previous), ...(relevance ? { relevance } : {}), ...(wish ? { wish } : {}) };
       if (allSkipped) result.error = "所有步骤都没跑成，这条技能什么都没做。第一步：" + (steps[0]?.error ?? "没有给出原因");
       else if (lastStatus === "empty") result.error = "上游没有产出数据，后续步骤没有启动。";
       else if (lastStatus === "skipped") result.error = "有步骤没跑成，但后面的步骤不依赖它，已继续跑到最后：" + steps.filter(item => item.status === "skipped").map(item => item.id + "（" + (item.error ?? "没有产出") + "）").join("、");
+      else if (lastStatus === "uncertain") result.error = "有一步结果未知（可能已经把活派出去了），整体不算成功：" + (lastError ?? "没有给出原因");
       else if (lastStatus !== "ok") result.error = lastError ?? "执行中断。";
       try {
         const latest = (await readStore()).skills.find(item => item.id === skill.id);
