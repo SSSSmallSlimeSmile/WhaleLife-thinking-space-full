@@ -394,6 +394,32 @@ button.market-entry{background:transparent}
 .rg-kv .v.open{display:block}
 .rg-more{font-size:11px;color:var(--muted);margin-left:4px;cursor:pointer;user-select:none}
 .rg-empty{padding:36px 0;text-align:center;color:var(--muted)}
+.rg-canvas{margin:8px 0 6px;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.rg-canvas-head{display:flex;align-items:center;gap:8px;padding:7px 10px;background:var(--rg-track);border-bottom:1px solid transparent;font-size:12px;color:var(--muted);cursor:pointer;user-select:none}
+.rg-canvas.open .rg-canvas-head{border-bottom-color:var(--line)}
+.rg-canvas-head .rg-cv-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rg-canvas-head .rg-cv-toggle{margin-left:auto;font-size:11px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--muted);cursor:pointer;flex:none}
+.rg-cv-body{overflow-x:auto;overflow-y:hidden;padding:12px 10px 8px}
+.rg-cv-stage{position:relative}
+.rg-cv-svg{position:absolute;left:0;top:0;pointer-events:none}
+.rg-cv-edge{fill:none;stroke:var(--muted);stroke-width:1.4;opacity:.55}
+.rg-cv-edge.dim{opacity:.22}
+.rg-cv-label{position:absolute;transform:translate(-50%,-50%);background:var(--panel);border:1px solid var(--line);border-radius:4px;
+  color:var(--muted);font:11px/1 ui-monospace,Consolas,monospace;padding:2px 5px;white-space:nowrap;pointer-events:none}
+.rg-cv-node{position:absolute;width:160px;padding:8px 24px 8px 11px;border:1px solid var(--line);border-left:3px solid var(--muted);
+  border-radius:7px;background:var(--panel)}
+.rg-cv-node.ok{border-left-color:var(--rg-ok)}
+.rg-cv-node.failed{border-left-color:var(--rg-failed)}
+.rg-cv-node.uncertain{border-left-color:var(--rg-uncertain)}
+.rg-cv-node.skipped,.rg-cv-node.miss{border-left-color:var(--rg-skipped);opacity:.62}
+.rg-cv-node .rg-cv-name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rg-cv-node .rg-cv-plug{font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rg-cv-node .rg-cv-mark{position:absolute;top:6px;right:7px;font-size:11px;font-weight:700;line-height:1}
+.rg-cv-node.ok .rg-cv-mark{color:var(--rg-ok)}
+.rg-cv-node.failed .rg-cv-mark{color:var(--rg-failed)}
+.rg-cv-node.uncertain .rg-cv-mark{color:var(--rg-uncertain)}
+.rg-cv-node.skipped .rg-cv-mark,.rg-cv-node.miss .rg-cv-mark{color:var(--rg-skipped)}
+.rg-cv-none{padding:4px 2px;font-size:12px;color:var(--muted)}
 </style>
 
 <header><b id="robot-initial" aria-hidden="true">__PERSONA__</b><strong id="robot-title">__PERSONA__的思维空间</strong><form id="wish-launch" class="wish-launch"><input aria-label="许愿一个功能" placeholder="许愿一个功能，或聊聊"><button type="submit">许愿一个功能</button></form><label class="theme-control"><span>界面风格</span><select id="theme" aria-label="界面风格"><option value="light">浅色工作台</option><option value="dark">深色画布</option></select></label><button type="button" id="save-project">思维保存</button><button type="button" data-action="project-options">工程管理</button><button type="button" id="reload-canvas" title="重新加载画布（聊天记录保留）">重载画布</button><span id="project-save-feedback" class="sr-only" role="status"></span></header>
@@ -2575,7 +2601,7 @@ function changeTab(id){
   active=id;recordRecentFlow(id);persist();render();
 }
 /* ---- 运行记录：L1 事件组（许愿 → 事件 → 工具流）---- */
-const rgState = { groups: [], open: {}, sel: {}, at: '', meta: '还没拉', loading: false, error: '' };
+const rgState = { groups: [], open: {}, sel: {}, cvOpen: {}, at: '', meta: '还没拉', loading: false, error: '' };
 function rgFmt(ms) {
   if (!Number.isFinite(ms)) return '—';
   return ms < 1000 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(1) + 's';
@@ -2609,6 +2635,83 @@ function rgKv(obj) {
   }).join('');
   return '<div class="rg-kv">' + out + '</div>';
 }
+/** 当时的画布：把 trace 里的 canvas 快照画成只读的节点图。
+ *  节点状态取自这次跑过的步骤（同 id 对上），没对上的就是「没跑到」。 */
+function rgCanvas(g) {
+  const cv = g.canvas;
+  if (!cv) return '';
+  const open = !!rgState.cvOpen[g.groupId];
+  const nodes = Array.isArray(cv.nodes) ? cv.nodes : [];
+  const edges = Array.isArray(cv.edges) ? cv.edges : [];
+  const hour = (() => { const d = new Date(cv.at); return isNaN(d) ? '' : ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); })();
+  let out = '<div class="rg-canvas' + (open ? ' open' : '') + '" data-rg-cv="' + safe(g.groupId) + '">' +
+    '<div class="rg-canvas-head"><span class="rg-cv-title">当时的画布 · ' + nodes.length + ' 个节点' + (hour ? ' · ' + hour : '') + '</span>' +
+    '<button type="button" class="rg-cv-toggle" data-rg-cv-toggle="1">' + (open ? '收起' : '展开') + '</button></div>';
+  if (!open) return out + '</div>';
+  if (!nodes.length) return out + '<div class="rg-cv-body"><div class="rg-cv-none">这张图上没有节点。</div></div></div>';
+
+  // 用画布里的原始坐标排版；节点宽 160，间距按原始 x 差缩放，最小 44。
+  const W = 160, PAD = 14, GAPMIN = 44;
+  const xs = nodes.map(n => Number.isFinite(n.x) ? n.x : 0);
+  const ys = nodes.map(n => Number.isFinite(n.y) ? n.y : 0);
+  const minX = Math.min(...xs), minY = Math.min(...ys);
+  const pos = {};
+  nodes.forEach((n, i) => {
+    const raw = Number.isFinite(n.x) ? n.x - minX : i * (W + 60);
+    pos[n.id] = { x: PAD + raw, y: PAD + (Number.isFinite(n.y) ? n.y - minY : 0) };
+  });
+  const maxX = Math.max(...Object.values(pos).map(p => p.x));
+  const maxY = Math.max(...Object.values(pos).map(p => p.y));
+  const stageW = maxX + W + PAD;
+  const stageH = maxY + 66 + PAD;
+
+  // 每条边算一条曲线；同一对节点之间的多条边错开，免得叠成一根。
+  const pairs = {};
+  const svgEdges = edges.map((e, i) => {
+    const a = pos[e.from], b = pos[e.to];
+    if (!a || !b) return '';
+    const key = e.from + '>' + e.to;
+    pairs[key] = (pairs[key] || 0);
+    const k = pairs[key]++;
+    const x1 = a.x + W, y1 = a.y + 33;
+    const x2 = b.x, y2 = b.y + 33;
+    const bow = 14 + k * 12;
+    const d = 'M' + x1 + ' ' + y1 + ' C' + (x1 + bow) + ' ' + (y1 - bow) + ' ' + (x2 - bow) + ' ' + (y2 - bow) + ' ' + x2 + ' ' + y2;
+    return '<path class="rg-cv-edge" d="' + d + '"></path>';
+  }).join('');
+  // 同一对节点之间常有多条边（先后 + 数据），标签必须错开，否则叠成一坨。
+  const pairSeen = {};
+  const labels = edges.map(e => {
+    if (!e.label) return '';
+    const a = pos[e.from], b = pos[e.to];
+    if (!a || !b) return '';
+    const key = e.from + '>' + e.to;
+    const k = pairSeen[key] = (pairSeen[key] || 0) + 1;
+    const mx = (a.x + W + b.x) / 2;
+    const baseY = (a.y + b.y) / 2 + 33 - 15;
+    const my = baseY + (k - 1) * 17;
+    return '<div class="rg-cv-label" style="left:' + mx.toFixed(1) + 'px;top:' + my.toFixed(1) + 'px">' + safe(e.label) + '</div>';
+  }).join('');
+
+  const byId = {};
+  (g.events || []).forEach(ev => { byId[ev.id] = ev; });
+  const MARK = { ok: '✓', failed: '✗', uncertain: '?', skipped: '–' };
+  const nodeHtml = nodes.map(n => {
+    // 后端记快照时已经按顺序把这次的实际状态写到节点上了；老快照没有就回落到按 id 对事件。
+    const ev = byId[n.id];
+    const st = n.status || (ev ? (ev.status || 'ok') : 'miss');
+    const p = pos[n.id];
+    return '<div class="rg-cv-node ' + safe(st) + '" style="left:' + p.x + 'px;top:' + p.y + 'px" title="' + safe((ev && ev.ms != null ? rgFmt(ev.ms) + ' · ' : '') + rgStatusCN(st)) + '">' +
+      '<span class="rg-cv-mark">' + (MARK[st] || '') + '</span>' +
+      '<div class="rg-cv-name" title="' + safe(n.name) + '">' + safe(n.name) + '</div>' +
+      (n.plugin ? '<div class="rg-cv-plug">' + safe(n.plugin) + '</div>' : '') +
+      '</div>';
+  }).join('');
+
+  return out + '<div class="rg-cv-body"><div class="rg-cv-stage" style="width:' + stageW + 'px;height:' + stageH + 'px">' +
+    '<svg class="rg-cv-svg" width="' + stageW + '" height="' + stageH + '">' + svgEdges + '</svg>' +
+    labels + nodeHtml + '</div></div></div>';
+}
 function rgBody() {
   if (rgState.error) return '<div class="rg-empty">读不到：' + safe(rgState.error) + '</div>';
   if (!rgState.groups.length) return '<div class="rg-empty">还没有回执。跑一条技能，这里就会出现。</div>';
@@ -2621,6 +2724,7 @@ function rgBody() {
       '<span class="rg-sub">' + g.totals.steps + ' 步' + (g.totals.failed ? ' · ' + g.totals.failed + ' 失败' : '') + '</span>' +
       '<span class="rg-gmeta">' + rgFmt(total) + ' · ' + safe(g.groupId) + '</span></div>';
     html += '<div class="rg-wish">许愿：<b>' + safe((g.wish && g.wish.text) || '') + '</b></div>';
+    html += rgCanvas(g);
     if (open) {
       html += '<div class="rg-chain">';
       (g.events || []).forEach((ev, i) => {
@@ -2683,6 +2787,20 @@ function renderRunGroups() {
     if (e.target.closest('[data-rg-refresh]')) { rgState.meta = '读中…'; repaintRunGroups(); loadRunGroups(); return; }
     const more = e.target.closest('[data-rg-more]');
     if (more) { more.parentNode.classList.toggle('open'); return; }
+    const cvToggle = e.target.closest('[data-rg-cv-toggle]');
+    if (cvToggle) {
+      const box = cvToggle.closest('[data-rg-cv]');
+      const id = box && box.getAttribute('data-rg-cv');
+      if (id) { rgState.cvOpen[id] = !rgState.cvOpen[id]; repaintRunGroups(); }
+      e.stopPropagation();
+      return;
+    }
+    const cvHead = e.target.closest('.rg-canvas-head');
+    if (cvHead) {
+      const id = cvHead.parentNode.getAttribute('data-rg-cv');
+      if (id) { rgState.cvOpen[id] = !rgState.cvOpen[id]; repaintRunGroups(); }
+      return;
+    }
     const gh = e.target.closest('.rg-ghead');
     if (gh) {
       const id = gh.parentNode.getAttribute('data-rg-group');

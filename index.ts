@@ -250,7 +250,17 @@ type StepResult = { id: string; tool: string; plugin: string; status: RunStatus;
 type CutNote = { key: string; kept: unknown; droppedCount: number };
 type TrimNote = { from: number; to: number; dropped: { id: string; tool: string; why: string }[]; revision: number; cut?: CutNote[] };
 type RelevanceNote = { status: "matched" | "weak" | "unrelated" | "unassessed"; hits: number; terms: number; ratio: number; basis: string };
-type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string };
+/** 跑这次的时候，画布上那张图长什么样。
+ *  只存精简副本——技能摊到画布上的节点和连线；没同步过画布的技能就没有，不强造。 */
+type CanvasSnap = {
+  flowId: string;
+  name: string;
+  revision?: number;
+  at: string;
+  nodes: { id: string; name: string; plugin: string; category?: string; x?: number; y?: number; status?: string }[];
+  edges: { from: string; to: string; label?: string }[];
+};
+type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string; canvas?: CanvasSnap };
 
 // 已知会动外部世界的工具：写盘、跑命令、发消息、发图、发声、出图。
 // 名单不完备时仍要靠工具自己声明的 danger；这里只把「名字我们认得出」的那些兜住。
@@ -1142,6 +1152,40 @@ export function apply(ctx: Context) {
     return undefined;
   }
   loadTraces();
+  /** 抓一份当时的画布：只抓跟这个技能对应那张图，读不到就当没有。 */
+  function captureCanvas(skillId: string): CanvasSnap | undefined {
+    try {
+      const store = ctx.config<any>(flowsFile);
+      const flows = store?.snapshot?.project?.flows;
+      if (!Array.isArray(flows)) return undefined;
+      const flow = flows.find((f: any) => f && f.skillId === skillId);
+      if (!flow) return undefined;
+      const nodes = (Array.isArray(flow.nodes) ? flow.nodes : [])
+        .map((n: any) => ({
+          id: String(n?.id ?? ""),
+          name: String(n?.name || n?.type || n?.id || ""),
+          plugin: String(n?.plugin || ""),
+          category: n?.category ? String(n.category) : undefined,
+          x: Number.isFinite(n?.x) ? Number(n.x) : undefined,
+          y: Number.isFinite(n?.y) ? Number(n.y) : undefined,
+        }))
+        .filter((n: any) => n.id);
+      // 画布的连线是 [from, to, label] 三元组，不是对象。
+      const edges = (Array.isArray(flow.edges) ? flow.edges : [])
+        .map((e: any) => Array.isArray(e)
+          ? { from: String(e[0] ?? ""), to: String(e[1] ?? ""), label: e[2] ? String(e[2]) : undefined }
+          : { from: String(e?.from ?? ""), to: String(e?.to ?? ""), label: e?.label ? String(e.label) : undefined })
+        .filter((e: any) => e.from && e.to);
+      return {
+        flowId: String(flow.id),
+        name: String(flow.name || flow.id),
+        revision: Number.isFinite(flow.skillRevision) ? Number(flow.skillRevision) : undefined,
+        at: new Date().toISOString(),
+        nodes,
+        edges,
+      };
+    } catch { return undefined; }
+  }
   /** 内存里只留最近 60 条；老的照样能从磁盘查回来。 */
   function trimTraces() {
     while (traces.size > 60) {
@@ -1151,6 +1195,23 @@ export function apply(ctx: Context) {
     }
   }
   function remember(id: string, value: RunResult) {
+    if (!value.canvas) {
+      const snap = captureCanvas(value.skill);
+      if (snap) value.canvas = snap;
+    }
+    // 画布节点的 id（n0 起）和技能步骤的 id（n1 起）不同源，按 id 对不上。
+    // 顺序是对的——技能摊到画布上就是按步骤顺序生成的。所以：先试 id，再按位置兜底。
+    if (value.canvas) {
+      const steps = value.steps || [];
+      const ordered = [...value.canvas.nodes].sort((a, b) => (a.x ?? 0) - (b.x ?? 0) || (a.y ?? 0) - (b.y ?? 0));
+      ordered.forEach((n, i) => {
+        const byId = steps.find(s => s.id === n.id);
+        const pair = byId || steps[i];
+        if (!pair) { n.status = "miss"; return; }
+        n.status = pair.status || "ok";
+        if (!n.plugin && pair.plugin) n.plugin = pair.plugin;
+      });
+    }
     traces.delete(id);
     traces.set(id, value);
     persistTrace(id, value);
@@ -2873,6 +2934,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         detail: { input: step.input ?? null, output: step.output ?? null },
       })),
       edges,
+      // 跑这次时的画布快照；没有就不写这个字段，页面自己判断「没同步过」。
+      ...(t.canvas ? { canvas: t.canvas } : {}),
       totals: {
         ms: totalMs,
         steps: steps.length,
