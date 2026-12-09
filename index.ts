@@ -1395,8 +1395,9 @@ async function callLlm(plan: JsonObject) {
     try { return (ctx.models?.list?.("chat") ?? []).filter((item: any) => item.callable !== false); }
     catch { return [] as any[]; }
   })();
-  const pick = (wanted && choices.find((item: any) => item.id === wanted || item.model === wanted || item.name === wanted))
-    ?? choices[0];
+  const pick = (wanted
+    ? choices.find((item: any) => item.id === wanted || item.model === wanted || item.name === wanted)
+    : undefined) ?? choices[0];
   if (wanted && !pick) throw new Error("没找到模型 " + wanted + "。");
   if (!pick) throw new Error("没有可用的对话模型，先在模型配置里加一个。");
   const messages: any[] = [];
@@ -3262,6 +3263,27 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   };
   // ctx.web.api 只注册 POST，画布是 GET，所以两头都挂。
   ctx.web.page("/plugins/thinking-space/traces", tracesHandler, { title: "事件组", navigation: false });
+  ctx.web.api("/plugins/thinking-space/wish", async (req: any, res: any) => {
+    const send = (status: number, data: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(data));
+    };
+    try {
+      const form = await readPayload(req, 65536);
+      const instruction = String(form.get("instruction") ?? "").trim();
+      const kind = String(form.get("kind") ?? "flow").trim() || "flow";
+      if (!instruction) throw new Error("没有收到许愿内容。");
+      if (instruction.length > 16000) throw new Error("许愿内容太长了（" + instruction.length + " 字，上限 16000）。");
+      const reply = await callLlm({
+        prompt: instruction,
+        max_tokens: 2000,
+        system: "你是 WhaleLife 画布助手。严格按用户给出的格式回复，只给建议和 fenced JSON 草稿，不调用工具、不改文件、不发送外部消息。",
+      });
+      send(200, { reply: reply.data.text, model: reply.data.model, kind });
+    } catch (error) {
+      send(502, { error: error instanceof Error ? error.message : "许愿失败。" });
+    }
+  });
   ctx.web.api("/plugins/thinking-space/traces", tracesHandler);
   // 执行档案：同样两头挂，GET 走 page、POST 走 api（api 只注册 POST）。
   ctx.web.page("/plugins/thinking-space/conversations", conversationsHandler, { title: "执行档案", navigation: false });

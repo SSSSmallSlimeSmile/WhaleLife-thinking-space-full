@@ -4501,7 +4501,7 @@ function toggleWishContext(){
   syncWishContext();
 }
 const wishKinds=[['chat','聊聊'],['event','制作事件'],['tool','制作工具'],['flow','制作独立功能'],['compound','制作复合功能']];
-const wishPatchRe=/\`\`\`wish-patch\s*(\{[\s\S]*?)\`\`\`/;
+const wishPatchRe=/\`\`\`wish-patch[^\n\r]*[\r\n]+(\{[\s\S]*?)\`\`\`/;
 function wishPatchFromReply(text){
   const match=String(text||'').match(wishPatchRe);
   if(!match)return null;
@@ -4605,7 +4605,7 @@ function applyWishPatch(patch){
   return {flow:flow.id,touched,deltas:deltaByNode};
 }
 function wishDraftFromReply(text,kind){
-  const match=text.match(/```wish-draft\s*([\s\S]*?)```/);
+  const match=text.match(/```wish-draft[^\n\r]*[\r\n]+([\s\S]*?)```/);
   if(!match)return null;
   let result;
   try{result=JSON.parse(match[1]);}catch{return null;}
@@ -4668,7 +4668,7 @@ function wishInstruction(text,kind){
   if(catalogText.length>CATALOG_LIMIT)catalogText=catalogText.slice(0,CATALOG_LIMIT)+' …（目录过长，只列了前面这些；要用别的工具直接写工具 id 让我认）';
   return [
     '请为 WhaleLife 网页工作台提供一个模拟草稿。只回复建议与草稿，不调用工具、不改文件、不安装插件，也不发送外部消息。',
-    '类型固定为 '+kind+'。回复须含一个 wish-draft fenced JSON 代码块。event/tool 使用 {"kind":"'+kind+'","name":"名称","input":"输入标签","output":"输出标签"}。',
+    '类型固定为 '+kind+'。回复须含一个 wish-draft fenced JSON 代码块（代码块开头只写 '+String.fromCharCode(96,96,96)+'wish-draft，后面不要再跟 JSON 之类的字）。event/tool 使用 {"kind":"'+kind+'","name":"名称","input":"输入标签","output":"输出标签"}。',
     'flow/compound 使用 {"kind":"'+kind+'","name":"名称","steps":[{"type":"已有节点 ID","value":"可选示例文本","params":{}},{"type":"已有节点 ID","link":"输入字段名"}]}。link 只连接上一节点的输出，旧式单输入口用 default。最多 8 步，类型需匹配。',
     '可用节点（写成 工具id(输入字段)）：'+catalogText,
 '若要改画布，正文之后再附一个 wish-patch fenced JSON：{"rev":"上一轮节点信息里的 rev 原样抄","flow":"流程 id","set":[{"node":"id","params":{}}],"add":[{"id":"新id","type":"工具id","params":{}}],"remove":["id"],"connect":[{"from":"id","to":"id"}]}。rev 对不上就会被拒绝，这是为了防止覆盖用户刚做的改动。',
@@ -4745,6 +4745,14 @@ function startWishSync(){
   if(window.MutationObserver&&wishPanel)
     new MutationObserver(kick).observe(wishPanel,{attributes:true,attributeFilter:['hidden','class']});
   kick();
+}
+async function wishDirect(request,kind){
+  const response=await fetch('/plugins/thinking-space/wish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instruction:request,kind})});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw Error(data.error||('直连失败 '+response.status));
+  const reply=typeof data.reply==='string'?data.reply.trim():'';
+  if(!reply)throw Error('直连没拿到回复');
+  return reply;
 }
 async function wishAgent(text,kind,onChunk){
   let session;
@@ -4978,8 +4986,12 @@ async function sendWish(input){
   wishMessages.push(assistant);drawWish();
   try{
     const request=context?text+'\n\n选中的画布节点（仅接口信息）：'+JSON.stringify(context):text;
-    assistant.text=wishLive?
-      await wishAgent(request,kind,chunk=>{assistant.text=chunk;drawWish();}):wishDemo(text,kind);
+    if(wishLive){
+      let direct='';
+      try{direct=await wishDirect(request,kind);}
+      catch(error){console.warn('直连许愿失败，回退会话：',error&&error.message);}
+      assistant.text=direct||await wishAgent(request,kind,chunk=>{assistant.text=chunk;drawWish();});
+    }else assistant.text=wishDemo(text,kind);
     const canvasPatch=wishPatchFromReply(assistant.text);
     if(canvasPatch){
       if(canvasPatch.preview===true){
