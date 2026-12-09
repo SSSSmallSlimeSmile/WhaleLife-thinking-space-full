@@ -381,7 +381,7 @@ button.market-entry{background:transparent}
 .io-row input[name$="-custom"]{flex:0 1 110px}
 .io-editor>button{margin-top:2px;font-size:12px}
 
-/* ---- 事件组两栏（左列表 · 右流程板） ---- */
+/* ---- 状态记录两栏（左列表 · 右流程板） ---- */
 .fb-shell{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;align-items:start;padding:8px 14px 24px}
 .fb-side{position:sticky;top:6px;display:flex;flex-direction:column;gap:8px;height:calc(100dvh - 212px);max-height:calc(100dvh - 212px);padding:10px;border:1px solid var(--rg-line);border-radius:10px;overflow:auto}
 .fb-panel{min-width:0;display:flex;flex-direction:column;gap:8px}
@@ -401,7 +401,7 @@ button.market-entry{background:transparent}
 @media (max-width:900px){.fb-shell{grid-template-columns:1fr}.fb-side{position:static;max-height:none}}
 </style>
 <style>
-/* ---- 事件组（实时，2.5D 卡片）---- */
+/* ---- 状态记录（实时，2.5D 卡片）---- */
 .le-wrap{perspective:1000px}
 .le-row{display:flex;flex-wrap:wrap;gap:14px;padding:6px 2px 12px}
 .le-card{flex:0 1 236px;min-width:0;max-width:236px;position:relative;padding:11px 14px 10px 16px;border-radius:12px;
@@ -418,10 +418,10 @@ button.market-entry{background:transparent}
 .le-by{padding:1px 6px;border-radius:99px;border:1px solid currentColor;color:var(--le-c,#8a94a3);opacity:.9}
 .le-card .le-stale{color:var(--rg-uncertain)}
 .le-empty{padding:22px 4px;opacity:.6;font-size:13px}
-/* ---- 事件组 / 运行记录 合并后的分段标题 ---- */
+/* ---- 状态记录 / 运行记录 合并后的分段标题 ---- */
 .le-sec{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:22px 0 10px;padding-top:16px;border-top:1px solid rgba(127,127,127,.22)}
 .le-sec h2{font-size:14px;font-weight:600;margin:0}
-/* ---- 运行记录（L1 事件组）---- */
+/* ---- 运行记录（L1 状态记录）---- */
 .rg-wrap{max-width:1180px;margin:0 auto;padding:20px clamp(12px,3vw,32px) 60px;
   --rg-ok:#0D9488;--rg-failed:#C93B32;--rg-uncertain:#D97706;--rg-skipped:#9CA3AF;--rg-blocked:#5B708B;--rg-track:var(--base)}
 :root[data-theme="dark"] .rg-wrap{--rg-ok:#2DD4BF;--rg-failed:#F87171;--rg-uncertain:#FBBF24;--rg-skipped:#94A3B8;--rg-blocked:#94A3B8}
@@ -777,7 +777,7 @@ const libraryTabs=new Map([
   ['function-library','功能库'],
   ['compound-library','复合功能库'],
   ['skill-library','技能组'],
-  ['live-events','事件组'],
+  ['live-events','状态记录'],
 ]);
 let hostSkills=null,hostSkillMeta=null,syncingHostSkills=false,hostSkillsTried=false;
 const groupFlow={
@@ -2720,7 +2720,7 @@ function changeTab(id){
   }
   active=id;recordRecentFlow(id);persist();render();
 }
-/* ---- 运行记录：L1 事件组（许愿 → 事件 → 工具流）---- */
+/* ---- 运行记录：L1 状态记录（许愿 → 事件 → 工具流）---- */
 const rgState = { selGroup: '', groups: [], open: {}, why: {}, sel: {}, selNode: {}, cvOpen: {}, defs: {}, defErr: {}, defLoading: {}, dirty: {}, at: '', meta: '还没拉', loading: false, error: '' };
 function rgFmt(ms) {
   if (!Number.isFinite(ms)) return '—';
@@ -3162,7 +3162,7 @@ function irLoad(){
     .catch(e => { irState.error = (e && e.message) || String(e); })
     .then(() => irPaint());
 }
-/* ---- 事件组：此刻谁在跑 ---- */
+/* ---- 状态记录：此刻谁在跑 ---- */
 let leState={items:[],counts:{},meta:'',error:''},leTimer=null;
 let leTicks=0;
 const leNames={self:'勘',hands:'本机手',codex:'前辈',marvis:'小马',antigravity:'Gemini'};
@@ -3215,7 +3215,7 @@ function renderEvents(){
     '<div class="fb-side">' +
       '<div class="fb-running"><div class="rg-meta" data-le-meta>'+safe(leState.meta)+'</div>' +
       '<div class="le-row" data-le-row></div></div>' +
-      '<div class="rg-bar fb-bar-mini"><h1>事件组</h1><button type="button" data-le-refresh>刷新</button>' +
+      '<div class="rg-bar fb-bar-mini"><h1>状态记录</h1><button type="button" data-le-refresh>刷新</button>' +
       '<button type="button" data-rg-refresh>刷新组</button></div>' +
       '<span class="rg-meta" data-rg-meta>'+safe(rgState.meta)+'</span>' +
       '<div class="rg-ir" data-ir-box><div class="rg-ir-h">中断的运行</div>' +

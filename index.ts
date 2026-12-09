@@ -2346,7 +2346,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       if (executor === "local") return out(false, "", "本机手这一档还没接：它没有「收一句 prompt 返文本」的口。");
       const route = routes[executor];
       if (!route && executor !== "codex") return out(false, "", "不认识的执行者：" + executor + "。可选 marvis / antigravity / codex。");
-      // 派出去就先在统一任务表登记一条，事件组那页才看得见「谁在处理」。
+      // 派出去就先在统一任务表登记一条，状态记录那页才看得见「谁在处理」。
       let taskId: string | null = null;
       try {
         const reg: any = await tasks.tool.run({
@@ -2643,7 +2643,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         taskId: { type: "string", description: "任务 ID，可省略。同一个 ID 重复提交只回查已有结果，不会重新执行；超时后先查再决定要不要重跑。" },
         confirmSideEffects: { type: "boolean", description: "链中含副作用步骤时必须显式为 true。" },
         via: { type: "string", enum: ["user", "self"], description: "谁发起的，只用于统计：用户明确点名这条技能填 user；自己判断该用填 self（默认）。" },
-        wish: { type: "string", description: "触发这次运行的原话，原样记进回执，事件组里当「许愿」显示。可不填。" },
+        wish: { type: "string", description: "触发这次运行的原话，原样记进回执，状态记录里当「许愿」显示。可不填。" },
       } },
     async run(args, session) {
       const taskId = String((args as any)?.taskId ?? "").trim().slice(0, 80);
@@ -3472,7 +3472,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     }
   });
 
-  // 事件组：把回执（trace）按 L1 契约摊成组，画布轮询它。
+  // 状态记录：把回执（trace）按 L1 契约摊成组，画布轮询它。
   function traceToGroup(t: RunResult) {
     const steps = Array.isArray(t.steps) ? t.steps : [];
     const edges: { from: string; to: string; kind: "trigger" | "seq" }[] = [];
@@ -3513,7 +3513,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       },
     };
   }
-  // 事件组第二来源：一轮对话 / 一次直连调用的执行档案（logs/executions 下的 jsonl）。
+  // 状态记录第二来源：一轮对话 / 一次直连调用的执行档案（logs/executions 下的 jsonl）。
   // 组结构与 traceToGroup 一致，另加 source 区分。档案里参数原文被抹成「临时参数不保存」，
   // 所以 L2 的 input 只如实给 digest，不编造参数。
   const executionsDir = resolve(here, "..", "..", "logs", "executions");
@@ -3536,10 +3536,10 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const stale = items.filter(item => item.stale).length;
       return sendJson(200, { ok: true, items, counts: { running: items.length - stale, stale } });
     } catch (error) {
-      ctx.logger.warn("思维空间：读取实时事件组失败", error);
-      return sendJson(500, { ok: false, error: "读取实时事件组失败。" });
+      ctx.logger.warn("思维空间：读取实时状态记录失败", error);
+      return sendJson(500, { ok: false, error: "读取实时状态记录失败。" });
     }
-  }, { title: "实时事件组", navigation: false });
+  }, { title: "实时状态记录", navigation: false });
   const EXEC_EVENT_LIMIT = 80;
 
   /** 取这一轮用户原话：读本会话最新的执行档案，start 里记着 trigger。
@@ -3686,7 +3686,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     return sendJson(200, { ok: true, at: new Date().toISOString(), groups });
   };
   // ctx.web.api 只注册 POST，画布是 GET，所以两头都挂。
-  ctx.web.page("/plugins/thinking-space/traces", tracesHandler, { title: "事件组", navigation: false });
+  ctx.web.page("/plugins/thinking-space/traces", tracesHandler, { title: "状态记录", navigation: false });
   ctx.web.page("/plugins/thinking-space/interrupted", async (req, res) => {
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
@@ -3886,9 +3886,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   ctx.web.page("/plugins/thinking-space/conversations", conversationsHandler, { title: "执行档案", navigation: false });
   ctx.web.api("/plugins/thinking-space/conversations", conversationsHandler);
 
-  // 事件组页面：自包含 HTML，读 /traces 轮询渲染。
+  // 状态记录页面：自包含 HTML，读 /traces 轮询渲染。
   // 把某一技能步骤的入参写回技能定义（页面上「保存到技能」按钮走这里）。
-  // 只对技能事件组开放：对话组的历史参数被宿主抹成 digest，没有可写回的地方。
+  // 只对技能状态记录开放：对话组的历史参数被宿主抹成 digest，没有可写回的地方。
   const stepParamsHandler = async (req: any, res: any) => {
     const sendJson = (status: number, body: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
