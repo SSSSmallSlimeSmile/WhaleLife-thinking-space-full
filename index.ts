@@ -3265,6 +3265,68 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   ctx.web.api("/plugins/thinking-space/conversations", conversationsHandler);
 
   // 事件组页面：自包含 HTML，读 /traces 轮询渲染。
+  // 把某一技能步骤的入参写回技能定义（页面上「保存到技能」按钮走这里）。
+  // 只对技能事件组开放：对话组的历史参数被宿主抹成 digest，没有可写回的地方。
+  const stepParamsHandler = async (req: any, res: any) => {
+    const sendJson = (status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    if (String(req.method ?? "POST").toUpperCase() !== "POST") return sendJson(405, { ok: false, error: "只支持 POST。" });
+    try {
+      const body: any = await readPayload(req, 65536);
+      const pick = (k: string) => (typeof body?.get === "function" ? body.get(k) : body?.[k]);
+      const skillId = String(pick("skill") ?? "").trim();
+      const stepId = String(pick("step") ?? "").trim();
+      let params = pick("params");
+      if (typeof params === "string") {
+        try { params = JSON.parse(params); } catch { return sendJson(400, { ok: false, error: "params 不是合法 JSON。" }); }
+      }
+      if (!skillId || !stepId) return sendJson(400, { ok: false, error: "缺 skill 或 step。" });
+      if (!record(params)) return sendJson(400, { ok: false, error: "params 必须是对象。" });
+      const store = await readStore();
+      const skill = store.skills.find(item => item.id === skillId) as any;
+      if (!skill) return sendJson(404, { ok: false, error: "技能库里没有 " + skillId });
+      const step = (skill.steps || []).find((x: any) => x.id === stepId);
+      if (!step) return sendJson(404, { ok: false, error: skillId + " 里没有步骤 " + stepId });
+      const next = JSON.parse(JSON.stringify(params));
+      const updated = {
+        ...skill,
+        steps: (skill.steps || []).map((x: any) => (x.id === stepId ? { ...x, params: next } : x)),
+      };
+      await ctx.config.save(storeFile, { ...store, skills: store.skills.map(item => (item.id === skillId ? updated : item)) });
+      return sendJson(200, { ok: true, skill: skillId, step: stepId, params: next });
+    } catch (error) {
+      return sendJson(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  ctx.web.api("/plugins/thinking-space/step-params", stepParamsHandler);
+  // 读某一技能步骤「定义里」的入参。页面上的编辑框要先拿这份做初值——
+  // 事件里的 input 是这次运行的真实参数，占位符（${keyword}）已经被填成具体值，
+  // 直接拿它写回技能，会把参数化搞坏。
+  const stepGetHandler = async (req: any, res: any) => {
+    const sendJson = (status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    try {
+      const body: any = await readPayload(req, 8192);
+      const pick = (k: string) => (typeof body?.get === "function" ? body.get(k) : body?.[k]);
+      const skillId = String(pick("skill") ?? "").trim();
+      const stepId = String(pick("step") ?? "").trim();
+      if (!skillId || !stepId) return sendJson(400, { ok: false, error: "缺 skill 或 step。" });
+      const store = await readStore();
+      const skill = store.skills.find(item => item.id === skillId) as any;
+      if (!skill) return sendJson(404, { ok: false, error: "技能库里没有 " + skillId });
+      const step = (skill.steps || []).find((x: any) => x.id === stepId);
+      if (!step) return sendJson(404, { ok: false, error: skillId + " 里没有步骤 " + stepId });
+      return sendJson(200, { ok: true, skill: skillId, step: stepId, params: step.params ?? {} });
+    } catch (error) {
+      return sendJson(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  ctx.web.api("/plugins/thinking-space/step-get", stepGetHandler);
+
   ctx.web.page("/plugins/thinking-space/groups", async (_req: any, res: any) => {
     try {
       const body = readFileSync(join(here, "sub", "canvas", "groups.html"), "utf8");
