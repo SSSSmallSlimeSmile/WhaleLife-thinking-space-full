@@ -910,6 +910,7 @@ for(const [id,name,fields,output] of [
 ]){
   whaleTools[id]={id,name,plugin:'助手',category:'处理',whale:true,fields,output};
 }
+whaleTools.event_dispatch={id:'event_dispatch',name:'事件',plugin:'思维空间',category:'事件',whale:true,fields:{executor:{type:'string'},task:{type:'string'},expect:{type:'string'},timeout:{type:'number'}},output:'产物'};
 function flowReferencePath(id,target,seen=new Set()){
   if(id===target)return [id];
   if(seen.has(id))return null;

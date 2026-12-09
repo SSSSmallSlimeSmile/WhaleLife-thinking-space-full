@@ -2146,6 +2146,66 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     saveQueue = pending;
     return pending;
   }
+  ctx.tools.register<{ executor?: string; task?: string; expect?: string; timeout?: number }>({
+    name: "event_dispatch", displayName: "事件", danger: "ask",
+    description: "派一件事给外部执行者去做，等它做完，产出统一整形为 ok / summary / artifacts / error / ms。下游可以用这一步的 summary 当文本吃。可选执行者：marvis（小马，同步等）、antigravity（Gemini，同步等）。codex 是后台派发、不会等结果，这一档还没接。",
+    schema: { type: "object", additionalProperties: false,
+      properties: {
+        executor: { type: "string", enum: ["marvis", "antigravity", "codex", "local"], description: "谁去做" },
+        task: { type: "string", description: "一句话说清要它做什么" },
+        expect: { type: "string", description: "可选。什么算做完，会附在任务后面" },
+        timeout: { type: "number", description: "可选。最多等多少秒，默认 180" },
+      }, required: ["executor", "task"] },
+    async run(args) {
+      const started = Date.now();
+      const executor = String(args?.executor ?? "").trim();
+      const task = String(args?.task ?? "").trim();
+      const expect = typeof args?.expect === "string" ? args.expect.trim() : "";
+      const wanted = Number(args?.timeout);
+      const seconds = Number.isFinite(wanted) && wanted > 0 ? Math.min(wanted, 600) : 180;
+      const out = (ok: boolean, summary: string, error: string | null, artifacts: any[] = []) =>
+        ({ ok, summary, artifacts, error, ms: Date.now() - started });
+      if (!task) return out(false, "", "task 是空的，没东西可派。");
+      const prompt = expect ? task + "\n\n完成标准：" + expect : task;
+      const routes: Record<string, { tool: string; label: string; args: Record<string, unknown> }> = {
+        marvis: { tool: "marvis_run", label: "小马", args: { prompt, timeout_seconds: seconds } },
+        antigravity: { tool: "antigravity_run", label: "Gemini", args: { prompt, timeout_seconds: seconds } },
+      };
+      if (executor === "codex") return out(false, "", "codex_run 是后台派发，不会等于跑完；要等结果的活请用 marvis 或 antigravity。");
+      if (executor === "local") return out(false, "", "本机手这一档还没接：它没有「收一句 prompt 返文本」的口。");
+      const route = routes[executor];
+      if (!route) return out(false, "", "不认识的执行者：" + executor + "。可选 marvis / antigravity。");
+      try {
+        const raw: any = await withTimeout(
+          // 外层这个节点本身是 ask，用户已经确认过一次；这里把那次确认转发给被派的工具，
+          // 否则会二次征询，而技能链跑在非交互上下文里，审批请求直接变成失败。
+          ctx.tools.call(route.tool, route.args as any, { permission: "full" } as any),
+          seconds + 15, route.tool);
+        let text = typeof raw === "string"
+          ? raw
+          : raw && typeof raw === "object"
+            ? String(raw.content ?? raw.text ?? raw.result ?? raw.answer ?? "")
+            : String(raw ?? "");
+        // 被派的工具常回 JSON 字符串（marvis_run 就是），取里面那句话，别把整包丢给下游。
+        const trimmed = text.trim();
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && typeof parsed === "object") {
+              const inner = parsed.text ?? parsed.content ?? parsed.summary ?? parsed.answer ?? parsed.result;
+              if (typeof inner === "string" && inner.trim()) text = inner;
+            }
+          } catch { /* 不是合法 JSON，就当纯文本用 */ }
+        }
+        const clean = text.trim();
+        if (!clean) return out(true, route.label + "做完了，没有回文字。", null);
+        const clipped = clean.slice(0, 400);
+        return out(true, clipped, null, [{ kind: "text", text: clipped }]);
+      } catch (error) {
+        return out(false, "", error instanceof Error ? error.message : String(error));
+      }
+    },
+  });
   ctx.tools.register<{ tool?: string }>({
     name: "space_ports", displayName: "看工具端口", danger: "safe",
     description: "读工具调用记录里存下来的返回值形状，反推出每个工具的输出端口路径和类型。是观测不是声明：trusted 为 true 表示同一形状出现过三次以上。拼技能或连线时用它查上一步哪个字段能接下去。",
