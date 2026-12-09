@@ -5276,6 +5276,8 @@ function showWish(){
   wishPanel.querySelector('#wish-text').focus();
 }
 function discardWishDraft(){
+  const box=document.getElementById('wish-exec-ask');
+  if(box){box.hidden=true;box.innerHTML='';}
   if(!wishDraft)return;
   wishDraft=null;drawWish();
 }
@@ -5312,6 +5314,8 @@ function askWishExecutor(draft,list,at){
     +'<button type="button" class="wish-exec-ask-cancel">取消</button>';
   box.querySelectorAll('button[data-wish-exec-pick]').forEach(btn=>{
     btn.onclick=()=>{
+      // 弹窗开着的时候草稿可能已经被「不要」丢掉了，这时候不能再提交。
+      if(wishDraft!==draft){box.hidden=true;box.innerHTML='';return;}
       (step.params??={}).executor=btn.dataset.wishExecPick;
       box.hidden=true;box.innerHTML='';
       if(at+1<list.length)askWishExecutor(draft,list,at+1);
@@ -5339,8 +5343,27 @@ function commitWishDraft(draft){
     const flow=example(uniqueCanvasName(draft.name),[]);
     flow.compound=draft.kind==='compound';
     flow.nodes=draft.steps.map((step,index)=>({...makeNode(step.type,42+index*220,110+(index%2)*100),params:step.params,value:step.value}));
-    flow.edges=draft.steps.flatMap((step,index)=>step.link?
-      [step.link==='default'?[flow.nodes[index-1].id,flow.nodes[index].id]:[flow.nodes[index-1].id,flow.nodes[index].id,step.link]]:[]);
+    // 草稿里的 ${n0.xxx} 指的是第 1 步，节点实际 id 是 makeNode 给的。发布成技能时步骤 id 就是节点 id，
+    // 所以这里必须换成真 id，否则运行时插值全空。
+    flow.nodes.forEach(node=>{
+      if(!node.params)return;
+      for(const key of Object.keys(node.params)){
+        const value=node.params[key];
+        if(typeof value!=='string'||value.indexOf('${n')<0)continue;
+        node.params[key]=value.replace(/\$\{n(\d+)([.}])/g,(all,k,tail)=>{
+          const target=flow.nodes[Number(k)];
+          return target?'${'+target.id+tail:all;
+        });
+      }
+    });
+    // 事件节点之间必须有顺序边，否则发布成技能时被判成「几条各走各的链」。
+    // 用无字段的边：只表先后，不当参数传，避免往 additionalProperties:false 的 schema 里塞 after。
+    flow.edges=draft.steps.flatMap((step,index)=>{
+      if(!index)return [];
+      const prev=flow.nodes[index-1].id,cur=flow.nodes[index].id;
+      if(step.link)return [step.link==='default'?[prev,cur]:[prev,cur,step.link]];
+      return step.type==='event_dispatch'?[[prev,cur]]:[];
+    });
     flows.push(flow);open.push(flow.id);changeTab(flow.id);
     wishPanel.hidden=true;
   }else{
