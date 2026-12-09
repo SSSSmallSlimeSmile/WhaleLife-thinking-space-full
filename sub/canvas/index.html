@@ -350,6 +350,52 @@ button.market-entry{background:transparent}
 .io-row input[name$="-custom"]{flex:0 1 110px}
 .io-editor>button{margin-top:2px;font-size:12px}
 </style>
+<style>
+/* ---- 运行记录（L1 事件组）---- */
+.rg-wrap{max-width:1180px;margin:0 auto;padding:20px clamp(12px,3vw,32px) 60px;
+  --rg-ok:#0D9488;--rg-failed:#C93B32;--rg-uncertain:#D97706;--rg-skipped:#9CA3AF;--rg-blocked:#5B708B;--rg-track:var(--base)}
+:root[data-theme="dark"] .rg-wrap{--rg-ok:#2DD4BF;--rg-failed:#F87171;--rg-uncertain:#FBBF24;--rg-skipped:#94A3B8;--rg-blocked:#94A3B8}
+.rg-bar{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.rg-bar h1{font-size:19px;margin:0}
+.rg-meta{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.rg-bar button{margin-left:auto;font-size:12px;padding:5px 12px}
+.rg-group{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px 16px;margin-bottom:14px}
+.rg-ghead{display:flex;align-items:center;gap:10px;cursor:pointer}
+.rg-title{font-weight:600}
+.rg-sub{color:var(--muted);font-size:12px}
+.rg-gmeta{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.rg-dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--rg-ok);display:inline-block}
+.rg-dot.failed{background:var(--rg-failed);border-radius:2px;transform:rotate(45deg)}
+.rg-dot.uncertain{background:transparent;border:2.5px solid var(--rg-uncertain);box-sizing:border-box}
+.rg-dot.skipped{background:var(--rg-skipped);border-radius:1px;height:3px;width:11px}
+.rg-dot.blocked,.rg-dot.empty{background:transparent;border:2px solid var(--rg-blocked);box-sizing:border-box}
+.rg-wish{margin:10px 0 4px;padding:8px 10px;border-radius:8px;background:var(--rg-track);color:var(--muted);font-size:12px}
+.rg-wish b{color:var(--ink);font-weight:600}
+.rg-chain{display:flex;overflow-x:auto;padding:10px 2px 4px}
+.rg-ev{flex:none;width:196px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer}
+.rg-ev:hover{border-color:var(--muted)}
+.rg-ev.sel{border-color:var(--muted);box-shadow:0 0 0 2px rgba(128,128,128,.22)}
+.rg-ev .t{display:flex;align-items:center;gap:6px}
+.rg-ev .tool{font-size:13px;font-weight:600}
+.rg-ev .ms{margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.rg-ev .plug{font-size:11px;color:var(--muted);margin-top:2px}
+.rg-ev .bar{height:2px;margin-top:6px;background:rgba(128,128,128,.18);border-radius:1px;overflow:hidden}
+.rg-ev .bar i{display:block;height:100%;background:var(--rg-ok)}
+.rg-ev.s-failed .bar i{background:var(--rg-failed)}
+.rg-ev.s-uncertain .bar i{background:var(--rg-uncertain)}
+.rg-ev.s-skipped .bar i{background:var(--rg-skipped)}
+.rg-arrow{flex:none;align-self:center;width:26px;text-align:center;color:var(--muted);font-size:13px}
+.rg-detail{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--rg-track);border:1px solid var(--line);max-height:280px;overflow:auto;overscroll-behavior:contain}
+.rg-detail h4{margin:0 0 6px;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.02em}
+.rg-kv{display:grid;grid-template-columns:120px 1fr;gap:4px 10px;font-size:12px;margin-bottom:10px}
+.rg-kv .k{color:var(--muted)}
+.rg-kv .v{font-family:ui-monospace,Consolas,monospace;word-break:break-all;white-space:pre-wrap;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rg-kv .v.open{display:block}
+.rg-more{font-size:11px;color:var(--muted);margin-left:4px;cursor:pointer;user-select:none}
+.rg-empty{padding:36px 0;text-align:center;color:var(--muted)}
+</style>
+
 <header><b id="robot-initial" aria-hidden="true">__PERSONA__</b><strong id="robot-title">__PERSONA__的思维空间</strong><form id="wish-launch" class="wish-launch"><input aria-label="许愿一个功能" placeholder="许愿一个功能，或聊聊"><button type="submit">许愿一个功能</button></form><label class="theme-control"><span>界面风格</span><select id="theme" aria-label="界面风格"><option value="light">浅色工作台</option><option value="dark">深色画布</option></select></label><button type="button" id="save-project">思维保存</button><button type="button" data-action="project-options">工程管理</button><button type="button" id="reload-canvas" title="重新加载画布（聊天记录保留）">重载画布</button><span id="project-save-feedback" class="sr-only" role="status"></span></header>
 <nav id="tabs" aria-label="工作台标签页"></nav>
 <main id="main"></main>
@@ -591,6 +637,7 @@ const libraryTabs=new Map([
   ['function-library','功能库'],
   ['compound-library','复合功能库'],
   ['skill-library','技能组'],
+  ['run-groups','运行记录'],
 ]);
 let hostSkills=null,hostSkillMeta=null,syncingHostSkills=false,hostSkillsTried=false;
 const groupFlow={
@@ -2527,6 +2574,137 @@ function changeTab(id){
   }
   active=id;recordRecentFlow(id);persist();render();
 }
+/* ---- 运行记录：L1 事件组（许愿 → 事件 → 工具流）---- */
+const rgState = { groups: [], open: {}, sel: {}, at: '', meta: '还没拉', loading: false, error: '' };
+function rgFmt(ms) {
+  if (!Number.isFinite(ms)) return '—';
+  return ms < 1000 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(1) + 's';
+}
+function rgStatusCN(s) {
+  return ({ ok: '成功', failed: '失败', uncertain: '结果不明', skipped: '跳过', blocked: '缺前置', empty: '没数据' })[s] || s;
+}
+function rgBrief(v) {
+  if (v === null || v === undefined) return '—';
+  if (Array.isArray(v)) return '[' + v.length + ' 项]';
+  if (typeof v === 'object') {
+    const k = Object.keys(v);
+    return '{ ' + k.length + ' 键: ' + (k.slice(0, 3).join(', ') + (k.length > 3 ? '…' : '')) + ' }';
+  }
+  const s = String(v);
+  return s.length > 80 ? s.slice(0, 80) + '…' : s;
+}
+function rgKv(obj) {
+  if (obj === null || obj === undefined) return '<div class="rg-kv"><span class="k">—</span><span class="v">—</span></div>';
+  if (typeof obj !== 'object') return '<div class="rg-kv"><span class="k">值</span><span class="v">' + safe(obj) + '</span></div>';
+  const out = Object.keys(obj).map(k => {
+    const v = obj[k];
+    let txt;
+    if (v === null || v === undefined) txt = '—';
+    else if (Array.isArray(v)) txt = '[' + v.length + ' 项] ' + (v.length ? rgBrief(v[0]) : '');
+    else if (typeof v === 'object') txt = rgBrief(v);
+    else txt = String(v);
+    const long = txt.length > 60;
+    return '<span class="k">' + safe(k) + '</span><span class="v">' + safe(txt) +
+      (long ? '<span class="rg-more" data-rg-more="1">展开 (' + txt.length + '字)</span>' : '') + '</span>';
+  }).join('');
+  return '<div class="rg-kv">' + out + '</div>';
+}
+function rgBody() {
+  if (rgState.error) return '<div class="rg-empty">读不到：' + safe(rgState.error) + '</div>';
+  if (!rgState.groups.length) return '<div class="rg-empty">还没有回执。跑一条技能，这里就会出现。</div>';
+  return rgState.groups.map(g => {
+    const open = !!rgState.open[g.groupId];
+    const total = (g.totals && g.totals.ms) || 0;
+    let html = '<section class="rg-group" data-rg-group="' + safe(g.groupId) + '">';
+    html += '<div class="rg-ghead"><span class="rg-dot ' + safe(g.status || 'ok') + '"></span>' +
+      '<span class="rg-title">' + safe(g.title) + '</span>' +
+      '<span class="rg-sub">' + g.totals.steps + ' 步' + (g.totals.failed ? ' · ' + g.totals.failed + ' 失败' : '') + '</span>' +
+      '<span class="rg-gmeta">' + rgFmt(total) + ' · ' + safe(g.groupId) + '</span></div>';
+    html += '<div class="rg-wish">许愿：<b>' + safe((g.wish && g.wish.text) || '') + '</b></div>';
+    if (open) {
+      html += '<div class="rg-chain">';
+      (g.events || []).forEach((ev, i) => {
+        if (i) html += '<div class="rg-arrow">→</div>';
+        const pct = total ? Math.max(4, Math.round(ev.ms / total * 100)) : 4;
+        const sel = rgState.sel[g.groupId] === ev.id ? ' sel' : '';
+        html += '<div class="rg-ev s-' + safe(ev.status) + sel + '" data-rg-event="' + safe(ev.id) + '">' +
+          '<div class="t"><span class="rg-dot ' + safe(ev.status || 'ok') + '"></span>' +
+          '<span class="tool">' + safe(ev.tool) + '</span><span class="ms">' + rgFmt(ev.ms) + '</span></div>' +
+          '<div class="plug">' + safe(ev.plugin) + ' · ' + rgStatusCN(ev.status) + '</div>' +
+          '<div class="bar"><i style="width:' + pct + '%"></i></div></div>';
+      });
+      html += '</div>';
+      const sid = rgState.sel[g.groupId];
+      if (sid) {
+        const ev = (g.events || []).filter(x => x.id === sid)[0];
+        if (ev) {
+          html += '<div class="rg-detail"><h4>入参 ' + safe(ev.id) + '</h4>' + rgKv(ev.detail && ev.detail.input) +
+            '<h4>回执</h4>' + rgKv(ev.detail && ev.detail.output) +
+            (ev.error ? '<h4>错误</h4><div class="rg-kv"><span class="k">错误</span>' +
+              '<span class="v" style="color:var(--rg-failed)">' + safe(ev.error) + '</span></div>' : '') +
+            '</div>';
+        }
+      }
+    }
+    return html + '</section>';
+  }).join('');
+}
+function repaintRunGroups() {
+  if (active !== 'run-groups' || !main.querySelector('.rg-wrap')) return;
+  const y = window.scrollY;
+  const root = main.querySelector('.rg-wrap .rg-root');
+  if (root) root.innerHTML = rgBody();
+  const meta = main.querySelector('.rg-meta');
+  if (meta) meta.textContent = rgState.meta;
+  window.scrollTo(0, y);
+}
+function loadRunGroups() {
+  if (rgState.loading) return;
+  rgState.loading = true;
+  fetch('/plugins/thinking-space/traces', { credentials: 'same-origin' })
+    .then(r => r.ok ? r.json() : Promise.reject(Error('HTTP ' + r.status)))
+    .then(d => {
+      if (!d || !d.ok) throw Error((d && d.error) || '接口没回');
+      rgState.groups = d.groups || [];
+      rgState.at = d.at || '';
+      rgState.error = '';
+      rgState.meta = rgState.groups.length + ' 组 · ' + (rgState.at ? new Date(rgState.at).toLocaleTimeString() : '');
+    })
+    .catch(e => { rgState.error = e.message; })
+    .then(() => { rgState.loading = false; repaintRunGroups(); });
+}
+function renderRunGroups() {
+  main.innerHTML = '<section class="rg-wrap"><div class="rg-bar"><h1>运行记录</h1>' +
+    '<span class="rg-meta">' + safe(rgState.meta) + '</span>' +
+    '<button type="button" data-rg-refresh>刷新</button>' +
+    '<span class="rg-sub">展开一组看每次工具调用；点一次调用看它吃了什么、回了什么。</span></div>' +
+    '<div class="rg-root">' + rgBody() + '</div></section>';
+  main.querySelector('.rg-wrap').addEventListener('click', e => {
+    if (e.target.closest('[data-rg-refresh]')) { rgState.meta = '读中…'; repaintRunGroups(); loadRunGroups(); return; }
+    const more = e.target.closest('[data-rg-more]');
+    if (more) { more.parentNode.classList.toggle('open'); return; }
+    const gh = e.target.closest('.rg-ghead');
+    if (gh) {
+      const id = gh.parentNode.getAttribute('data-rg-group');
+      rgState.open[id] = !rgState.open[id];
+      repaintRunGroups();
+      return;
+    }
+    const ev = e.target.closest('.rg-ev');
+    if (ev) {
+      const g = ev.closest('.rg-group').getAttribute('data-rg-group');
+      const id = ev.getAttribute('data-rg-event');
+      rgState.sel[g] = rgState.sel[g] === id ? null : id;
+      repaintRunGroups();
+    }
+  });
+  loadRunGroups();
+}
+setInterval(function () {
+  if (document.hidden || active !== 'run-groups') return;
+  loadRunGroups();
+}, 5000);
+
 function render(){
   parkWishPanel();
   tabs.innerHTML = [...libraryTabs].map(([id,label])=>`<button data-tab="${id}">${label}</button>`).join('')+open.map(id=>{
@@ -2534,6 +2712,7 @@ function render(){
     return `<div class="tab"><button data-tab="${id}">${safe(flow.name)}</button><button data-close="${id}" aria-label="关闭 ${safe(flow.name)}">×</button></div>`;
   }).join('')+renderDetailTabs()+'<button data-action="flows" aria-label="打开或新建工作流">＋</button>';
   tabs.querySelector(`[data-tab="${active}"]`)?.classList.add('active');
+  if(active==='run-groups'){renderRunGroups();return;}
   if(detailTabs[active]){renderNodePage();return;}
   if(active==='skill-library'){renderSkillLibrary();return;}
   if(active==='library'){renderLibrary();return;}
