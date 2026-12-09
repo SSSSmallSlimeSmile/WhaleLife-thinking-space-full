@@ -377,6 +377,7 @@ button.market-entry{background:transparent}
 .rg-dot.blocked,.rg-dot.empty{background:transparent;border:2px solid var(--rg-blocked);box-sizing:border-box}
 .rg-wish{margin:10px 0 4px;padding:8px 10px;border-radius:8px;background:var(--rg-track);color:var(--muted);font-size:12px}
 .rg-wish b{color:var(--ink);font-weight:600}
+  .rg-why{margin:0 0 4px;padding:6px 10px;border-radius:8px;font-size:12px;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--rg-failed);background:color-mix(in srgb,var(--rg-failed) 8%,transparent);border:1px solid color-mix(in srgb,var(--rg-failed) 26%,transparent)}
 .rg-chain{display:flex;overflow-x:auto;padding:10px 2px 4px}
 .rg-ev{flex:none;width:196px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer}
 .rg-ev:hover{border-color:var(--muted)}
@@ -2757,7 +2758,7 @@ function rgCanvas(g) {
     // 选中记的是事件 id（这样链上那张卡也一起高亮）；没有对应事件的格子就记节点 id。
     const selKey = ev ? ev.id : n.id;
     const selHere = rgState.sel[g.groupId] === selKey && (!rgState.selNode[g.groupId] || rgState.selNode[g.groupId] === n.id);
-    return '<div class="rg-cv-node ' + safe(st) + (selHere ? ' selected' : '') + '" data-rg-cvnode="' + safe(n.id) + '" data-rg-evkey="' + safe(selKey) + '" tabindex="0" role="button" aria-pressed="' + (selHere ? 'true' : 'false') + '" style="left:' + p.x + 'px;top:' + p.y + 'px" title="' + safe((ev && ev.ms != null ? rgFmt(ev.ms) + ' · ' : '') + rgStatusCN(st)) + '">' +
+    return '<div class="rg-cv-node ' + safe(st) + (selHere ? ' selected' : '') + '" data-rg-cvnode="' + safe(n.id) + '" data-rg-evkey="' + safe(selKey) + '" tabindex="0" role="button" aria-pressed="' + (selHere ? 'true' : 'false') + '" style="left:' + p.x + 'px;top:' + p.y + 'px" title="' + safe((ev && ev.ms != null ? rgFmt(ev.ms) + ' · ' : '') + rgStatusCN(st) + (ev && ev.error ? ' · ' + ev.error : '')) + '">' +
       '<span class="rg-cv-mark">' + mark + '</span>' +
       '<div class="rg-cv-name" title="' + safe(n.name) + '">' + safe(n.name) + '</div>' +
       (n.plugin ? '<div class="rg-cv-plug">' + safe(n.plugin) + '</div>' : '') +
@@ -2786,6 +2787,9 @@ function rgBody() {
       '<span class="rg-sub">' + g.totals.steps + ' 步' + (g.totals.failed ? ' · ' + g.totals.failed + ' 失败' : '') + '</span>' +
       '<span class="rg-gmeta">' + rgFmt(total) + ' · ' + safe(g.groupId) + '</span></div>';
     html += '<div class="rg-wish">许愿：<b>' + safe((g.wish && g.wish.text) || '') + '</b></div>';
+    // 被拦下的组（缺前置、缺参数、没确认副作用）没有事件，原因只在 g.error 里。
+    // 放在许愿下面一行——组卡一展开就知道为什么这次没跑。
+    if (g.error) html += '<div class="rg-why" title="' + safe(g.error) + '">' + safe(g.error) + '</div>';
     html += rgCanvas(g);
     if (open) {
       html += '<div class="rg-chain">';
