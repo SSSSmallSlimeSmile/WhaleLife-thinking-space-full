@@ -9,6 +9,10 @@ type LiveOptions = {
   tasksPath: string;
   executionsDir: string;
   sessionsDir: string;
+  /** codex 插件的 data/runs：每次运行一个目录，meta.json 里有 started / ended / pid。 */
+  codexRunsDir: string;
+  /** codex 插件的 data/live：marvis / antigravity 这类同步调用的临时登记，跑完就删。 */
+  agentsDir: string;
   now: number;
 };
 
@@ -149,9 +153,81 @@ function pendingItems(lines: string[], session: string, archive: Archive, now: n
   return [...tools.values(), ...models.values()];
 }
 
-export async function buildLive({ tasksPath, executionsDir, now }: LiveOptions): Promise<{ items: LiveItem[] }> {
-  const [tasks, sessions] = await Promise.all([readTasks(tasksPath, now), recentSessions(executionsDir)]);
-  const items = new Map(tasks.map(item => [item.id, item]));
+/** 进程还在不在。EPERM 表示存在但没权限碰，也算活着。 */
+function alive(pid: unknown): boolean {
+  if (typeof pid !== "number" || !Number.isFinite(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (error: any) { return error?.code === "EPERM"; }
+}
+
+function short(text: unknown, limit: number): string {
+  const s = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
+  return s.length > limit ? s.slice(0, limit) + "…" : s;
+}
+
+/** codex_run 是后台派发，工具调用本身立刻返回，档案里也配不出「还没完成的调用」。
+ *  所以直接读它自己的 runs 目录：ended 没写、pid 还活着，就是在跑。 */
+async function readCodexRuns(dir: string, now: number): Promise<LiveItem[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const items: LiveItem[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const raw = await readFile(join(dir, entry.name, "meta.json"), "utf8").catch(() => "");
+    const meta = parse(raw);
+    if (!meta || typeof meta.id !== "string" || !meta.id) continue;
+    if (typeof meta.ended === "number") continue;
+    if (typeof meta.pid === "number") {
+      if (!alive(meta.pid)) continue;
+    } else {
+      // 老版本起手时不写 pid，看到没 pid 就用 meta.json 的新鲜度兜底：
+      // 半小时没动过，当残留，不当正在跑。
+      const info = await stat(join(dir, entry.name, "meta.json")).catch(() => undefined);
+      if (!info || now - info.mtimeMs > 1_800_000) continue;
+    }
+    const startedAt = timestamp(meta.started, now);
+    items.push({
+      id: "codex:" + meta.id, kind: "dispatched", executor: "codex",
+      title: short(meta.prompt, 80) || entry.name,
+      startedAt, updatedAt: now, stale: false,
+    });
+  }
+  return items;
+}
+
+/** marvis_run / antigravity_run 是同步等结果，中途不落盘。codex 插件起手写一条登记，结束删掉。 */
+async function readAgents(dir: string, now: number): Promise<LiveItem[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const items: LiveItem[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const raw = await readFile(join(dir, entry.name), "utf8").catch(() => "");
+    const row = parse(raw);
+    if (!row || typeof row.id !== "string" || !row.id) continue;
+    const startedAt = timestamp(row.started, now);
+    items.push({
+      id: "agent:" + row.id, kind: "dispatched",
+      executor: typeof row.kind === "string" && row.kind.trim() ? row.kind.trim() : "agent",
+      title: short(row.title, 80) || "派出去的活",
+      startedAt, updatedAt: now, stale: false,
+    });
+  }
+  return items;
+}
+
+export async function buildLive({ tasksPath, executionsDir, codexRunsDir, agentsDir, now }: LiveOptions): Promise<{ items: LiveItem[] }> {
+  const [tasks, codex, agents, sessions] = await Promise.all([
+    readTasks(tasksPath, now),
+    readCodexRuns(codexRunsDir, now),
+    readAgents(agentsDir, now),
+    recentSessions(executionsDir),
+  ]);
+  const items = new Map<string, LiveItem>();
+  for (const item of [...tasks, ...codex, ...agents]) if (!items.has(item.id)) items.set(item.id, item);
   for (const session of sessions) {
     let remaining = LINE_LIMIT;
     for (const archive of session.files) {

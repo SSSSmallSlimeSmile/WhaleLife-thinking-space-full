@@ -3129,10 +3129,13 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     };
     if (String(req.method ?? "GET").toUpperCase() !== "GET") return sendJson(405, { ok: false, error: "只支持 GET。" });
     try {
+      const codexData = resolve(here, "..", "codex", "data");
       const { items } = await buildLive({
         tasksPath: join(here, "data", "tasks.json"),
         executionsDir,
         sessionsDir: resolve(here, "..", "..", "memory", "sessions"),
+        codexRunsDir: join(codexData, "runs"),
+        agentsDir: join(codexData, "live"),
         now: Date.now(),
       });
       const stale = items.filter(item => item.stale).length;
