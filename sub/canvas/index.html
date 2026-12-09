@@ -163,6 +163,8 @@ dialog:has(.inventory-source,.node-dialog-page){max-width:min(760px,92vw)}
 .wish-message p{white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0 0}
 .wish-panel form{display:grid;gap:8px}.wish-panel label{display:grid;gap:4px}
 .wish-panel textarea{width:100%;min-height:66px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);resize:vertical}
+.wish-kind{flex:0 0 auto}
+.wish-kind select{font-size:12px;padding:4px 6px}
 .wish-compose{display:flex;align-items:flex-end;gap:8px}
 .wish-compose textarea{flex:1 1 auto;width:auto;min-width:0}
 .wish-compose #wish-send{align-self:stretch}
@@ -465,7 +467,7 @@ button.market-entry{background:transparent}
   <div id="wish-messages" class="wish-messages" role="log" aria-label="许愿聊天记录"></div>
   <div class="wish-draft" id="wish-draft" hidden><strong>待加入工作台</strong><p><span></span></p><ol></ol><button type="button" id="wish-apply">确认加入</button></div>
   <form id="wish-form">
-    <div class="wish-controls"><button type="button" id="wish-attach">带入选中节点</button><span id="wish-context" class="muted" hidden></span></div>
+    <div class="wish-controls"><label class="wish-kind"><span class="sr-only">许愿类型</span><select id="wish-kind" aria-label="许愿类型"></select></label><button type="button" id="wish-attach">带入选中节点</button><span id="wish-context" class="muted" hidden></span></div>
     <label id="wish-password-row" hidden>WhaleLife 控制台密码<input id="wish-password" type="password" autocomplete="current-password"></label>
     <div class="wish-compose"><textarea id="wish-text" aria-label="给__PERSONA__的消息" placeholder="例如：做一个搜索资料并读第一条的功能" maxlength="3000" required></textarea><button id="wish-send" class="primary" type="submit">发送</button></div>
   </form>
@@ -4643,12 +4645,20 @@ function wishDemo(text,kind){
 function wishInstruction(text,kind){
   if(kind==='chat')return text;
   const entries=[...availableTools(),...(kind==='compound'?flows.map(flow=>functionTool(flow.id)):[])];
-  const types=entries.map(tool=>({type:tool.id,name:tool.name,inputs:inputPorts(tool),output:outputPort(tool)}));
+  // 目录用紧凑写法：只要工具 id 和输入字段名，够拼 link 就行。整份 JSON 有 1.3 万字符，发出去会撞「1–16000 字」的上限。
+  const catalog=entries.map(tool=>{
+    const ins=inputPorts(tool).map(port=>port.field).filter(Boolean);
+    const head=tool.functionRef?'函数'+tool.name:tool.id;
+    return head+(ins.length?'('+ins.join(',')+')':'');
+  });
+  const CATALOG_LIMIT=6000;
+  let catalogText=catalog.join(' ');
+  if(catalogText.length>CATALOG_LIMIT)catalogText=catalogText.slice(0,CATALOG_LIMIT)+' …（目录过长，只列了前面这些；要用别的工具直接写工具 id 让我认）';
   return [
     '请为 WhaleLife 网页工作台提供一个模拟草稿。只回复建议与草稿，不调用工具、不改文件、不安装插件，也不发送外部消息。',
     '类型固定为 '+kind+'。回复须含一个 wish-draft fenced JSON 代码块。event/tool 使用 {"kind":"'+kind+'","name":"名称","input":"输入标签","output":"输出标签"}。',
     'flow/compound 使用 {"kind":"'+kind+'","name":"名称","steps":[{"type":"已有节点 ID","value":"可选示例文本","params":{}},{"type":"已有节点 ID","link":"输入字段名"}]}。link 只连接上一节点的输出，旧式单输入口用 default。最多 8 步，类型需匹配。',
-    '节点目录：'+JSON.stringify(types),
+    '可用节点（写成 工具id(输入字段)）：'+catalogText,
 '若要改画布，正文之后再附一个 wish-patch fenced JSON：{"rev":"上一轮节点信息里的 rev 原样抄","flow":"流程 id","set":[{"node":"id","params":{}}],"add":[{"id":"新id","type":"工具id","params":{}}],"remove":["id"],"connect":[{"from":"id","to":"id"}]}。rev 对不上就会被拒绝，这是为了防止覆盖用户刚做的改动。',
     '用户需求：'+text,
   ].join('\n');
@@ -4893,9 +4903,27 @@ function applyWishDraft(){
   }
   wishDraft=null;drawWish();
 }
+function wishKindValue(){
+const el=wishPanel&&wishPanel.querySelector('#wish-kind');
+const value=el?el.value:'chat';
+return wishKinds.some(([kind])=>kind===value)?value:'chat';
+}
+function initWishKind(){
+const el=wishPanel&&wishPanel.querySelector('#wish-kind');
+if(!el)return;
+el.innerHTML=wishKinds.map(([kind,label])=>'<option value="'+kind+'">'+label+'</option>').join('');
+let saved='';
+try{saved=localStorage.getItem('robot-wish-kind')||''}catch{}
+el.value=wishKinds.some(([kind])=>kind===saved)?saved:'chat';
+el.onchange=()=>{try{localStorage.setItem('robot-wish-kind',el.value)}catch{}
+const kind=wishKindValue();
+el.title=kind==='chat'?'只聊，不产出画布草稿':'助手会附一份画布草稿，点「确认加入」才进工作台';
+};
+el.title=wishKindValue()==='chat'?'只聊，不产出画布草稿':'助手会附一份画布草稿，点「确认加入」才进工作台';
+}
 async function sendWish(input){
   if(wishPending)return;
-  const text=input.value.trim(),kind='chat';
+  const text=input.value.trim(),kind=wishKindValue();
   if(!text)return;
   const context=wishContext;
   input.value='';wishDraft=null;wishPending=true;
@@ -4971,7 +4999,8 @@ function initWish(){
   const syncBtn=wishPanel.querySelector('#wish-sync');
   if(syncBtn)syncBtn.onclick=()=>wishRefresh(syncBtn);
 }
-  wishPanel.querySelector('#wish-apply').onclick=applyWishDraft;
+  initWishKind();
+wishPanel.querySelector('#wish-apply').onclick=applyWishDraft;
   wishPanel.querySelector('#wish-dock').onclick=dockWish;
   wishPanel.querySelector('#wish-attach').onclick=toggleWishContext;
   bindWishWindowHandle(wishPanel.querySelector('.wish-panel-top'),false);
