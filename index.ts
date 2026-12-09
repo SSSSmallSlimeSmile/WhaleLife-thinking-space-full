@@ -250,7 +250,7 @@ type StepResult = { id: string; tool: string; plugin: string; status: RunStatus;
 type CutNote = { key: string; kept: unknown; droppedCount: number };
 type TrimNote = { from: number; to: number; dropped: { id: string; tool: string; why: string }[]; revision: number; cut?: CutNote[] };
 type RelevanceNote = { status: "matched" | "weak" | "unrelated" | "unassessed"; hits: number; terms: number; ratio: number; basis: string };
-type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote };
+type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string };
 
 // 已知会动外部世界的工具：写盘、跑命令、发消息、发图、发声、出图。
 // 名单不完备时仍要靠工具自己声明的 danger；这里只把「名字我们认得出」的那些兜住。
@@ -1159,6 +1159,12 @@ export function apply(ctx: Context) {
   function blocked(runId: string, skillId: string, error: string, steps: StepResult[] = []): RunResult {
     const result: RunResult = { status: "blocked", runId, skill: skillId, steps, error };
     remember(runId, result);
+    return result;
+  }
+  function withWish(result: RunResult, wish: string): RunResult {
+    if (!wish) return result;
+    result.wish = wish;
+    remember(result.runId, result);
     return result;
   }
   const skillsBrief = (() => {
@@ -2114,7 +2120,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   });
   // ---- 第二阶段：真执行 ----
   let runSeq = 0;
-  ctx.tools.register<{ id: string; params?: JsonObject; confirmSideEffects?: boolean; via?: "user" | "self" }>({
+  ctx.tools.register<{ id: string; params?: JsonObject; confirmSideEffects?: boolean; via?: "user" | "self"; wish?: string }>({
     name: "space_run", displayName: "运行思维空间技能", danger: "safe",
     description: "按技能定义依次执行各步骤，参数中的 ${名称} 与 ${步骤id.字段路径} 会在运行时填成真实值。只读链直接跑；链里含写文件、执行命令、发图、发声等副作用步骤时，须显式传 confirmSideEffects:true。失败分六态：ok 正常；empty 上游无数据、后续步骤未启动；failed 可重试；uncertain 结果未知不得自动重试；blocked 缺前置条件；skipped 这一步没结果但后面不依赖它，已继续。运行期间技能被改过时会带 staleDefinition。",
     schema: { type: "object", additionalProperties: false, required: ["id"],
@@ -2124,6 +2130,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         taskId: { type: "string", description: "任务 ID，可省略。同一个 ID 重复提交只回查已有结果，不会重新执行；超时后先查再决定要不要重跑。" },
         confirmSideEffects: { type: "boolean", description: "链中含副作用步骤时必须显式为 true。" },
         via: { type: "string", enum: ["user", "self"], description: "谁发起的，只用于统计：用户明确点名这条技能填 user；自己判断该用填 self（默认）。" },
+        wish: { type: "string", description: "触发这次运行的原话，原样记进回执，事件组里当「许愿」显示。可不填。" },
       } },
     async run(args, session) {
       const taskId = String((args as any)?.taskId ?? "").trim().slice(0, 80);
@@ -2134,26 +2141,28 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           note: "任务 " + taskId + " 已经跑过，返回当时的结果，没有重新执行。" } as any;
       }
       const runId = "run_" + Date.now().toString(36) + "_" + (++runSeq);
+      const wish = String((args as any)?.wish ?? "").trim().slice(0, 200);
+      const blockedW = (skillId: string, error: string, steps: StepResult[] = []) => withWish(blocked(runId, skillId, error, steps), wish);
       const settings = await readSettings();
-      if (!settings.allowUse) return blocked(runId, args?.id ?? "", "设置里关掉了「允许使用整理好的技能」。");
+      if (!settings.allowUse) return blockedW(args?.id ?? "", "设置里关掉了「允许使用整理好的技能」。");
       let skill: Skill;
       try {
         const store = await readStore();
         const found = store.skills.find(item => item.id === args?.id);
-        if (!found) return blocked(runId, args?.id ?? "", "找不到这条技能。" + (skillsBrief ? " " + skillsBrief : " 技能库里还没有保存任何技能。"));
+        if (!found) return blockedW(args?.id ?? "", "找不到这条技能。" + (skillsBrief ? " " + skillsBrief : " 技能库里还没有保存任何技能。"));
         skill = found;
       } catch (error) {
-        return blocked(runId, args?.id ?? "", error instanceof Error ? error.message : "技能库读不到。");
+        return blockedW(args?.id ?? "", error instanceof Error ? error.message : "技能库读不到。");
       }
       // 坏记录（steps 空、不是数组）不能当「零步骤、跑完 ok」：那看着像成功，其实什么也没做。
       if (!Array.isArray(skill.steps) || !skill.steps.length) {
-        return blocked(runId, skill.id, "这条技能没有步骤，不能运行。旧记录可能已经坏了，删掉重存一次。");
+        return blockedW(skill.id, "这条技能没有步骤，不能运行。旧记录可能已经坏了，删掉重存一次。");
       }
       const rawGiven = args?.params && record(args.params) ? args.params : {};
       const startRevision = Number(skill.revision ?? 0);
       const givenIds = pickParam(skill, rawGiven);
       const missing = missingParams(skill, rawGiven);
-      if (missing.length) return blocked(runId, skill.id, "缺少必填参数：" + missing.join("、"));
+      if (missing.length) return blockedW(skill.id, "缺少必填参数：" + missing.join("、"));
 
       // 预检：所有步骤的工具必须存在、归属一致
       const catalog = await catalogByName();
@@ -2166,10 +2175,10 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       // 不再「工具没有 danger 就回落存盘的 skill.danger」——那条路会把未知降成 safe。
       const resolvedDanger = dangerFor(skill.steps, catalog, skill.danger);
       const sideEffects = resolvedDanger !== "safe" || skill.steps.some(step => sideEffectTools.has(step.tool));
-      if (unavailable.length) return blocked(runId, skill.id, "工具不可用：" + unavailable.join("、"),
+      if (unavailable.length) return blockedW(skill.id, "工具不可用：" + unavailable.join("、"),
         skill.steps.map(step => ({ id: step.id, tool: step.tool, plugin: step.plugin, status: "blocked" as RunStatus, elapsedMs: 0, input: null, output: null })));
       if (sideEffects && args?.confirmSideEffects !== true)
-        return blocked(runId, skill.id, "这条技能含副作用步骤（写入、执行、发送或发声），需要 confirmSideEffects:true 才会跑。",
+        return blockedW(skill.id, "这条技能含副作用步骤（写入、执行、发送或发声），需要 confirmSideEffects:true 才会跑。",
           skill.steps.map(step => ({ id: step.id, tool: step.tool, plugin: step.plugin, status: "blocked" as RunStatus, elapsedMs: 0, input: null, output: null })));
 
       const callerPermission = String((session as any)?.permission ?? "ask");
@@ -2371,7 +2380,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const allSkipped = steps.length > 0 && steps.every(item => item.status === "skipped");
       if (allSkipped) lastStatus = "failed";
       await bumpStat(skill.id, lastStatus, steps[steps.length - 1]?.error ?? "", (session as any)?.origin?.action === "web_run" ? "page" : (args?.via === "user" ? "user" : "self"));
-      const result: RunResult & { staleDefinition?: boolean; definitionRevision?: number } = { status: lastStatus, runId, skill: skill.id, steps, ...(relevance ? { relevance } : {}) };
+      const result: RunResult & { staleDefinition?: boolean; definitionRevision?: number } = { status: lastStatus, runId, skill: skill.id, steps, ...(relevance ? { relevance } : {}), ...(wish ? { wish } : {}) };
       if (allSkipped) result.error = "所有步骤都没跑成，这条技能什么都没做。第一步：" + (steps[0]?.error ?? "没有给出原因");
       else if (lastStatus === "empty") result.error = "上游没有产出数据，后续步骤没有启动。";
       else if (lastStatus === "skipped") result.error = "有步骤没跑成，但后面的步骤不依赖它，已继续跑到最后：" + steps.filter(item => item.status === "skipped").map(item => item.id + "（" + (item.error ?? "没有产出") + "）").join("、");
@@ -2847,8 +2856,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       groupId: t.runId,
       title: t.skill,
       source: "skill",
-      // 上游没有"许愿原话"这个字段，只能如实用技能名；不编造参数。
-      wish: { text: `运行技能 ${t.skill}`, skill: t.skill },
+      // 调用方给了原话就用原话；没给就如实写技能名，不编造。
+      wish: { text: t.wish ? t.wish : `运行技能 ${t.skill}`, skill: t.skill },
       status: t.status,
       // 没下游依赖的步骤失败时，上游记的是 skipped + error。那几个字会让人以为「压根没跑」，
       // 实际是跑了没成。有 error 就按 failed 显示，总数也照这个数。
