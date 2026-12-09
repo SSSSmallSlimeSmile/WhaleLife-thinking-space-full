@@ -188,6 +188,10 @@ dialog:has(.inventory-source,.node-dialog-page){max-width:min(760px,92vw)}
 .wish-exec-ask-row button{flex:1;font:inherit;font-size:13px;padding:6px 0;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit;cursor:pointer}
 .wish-exec-ask-row button:hover{border-color:var(--accent,#2563EB)}
 .wish-exec-ask-cancel{font:inherit;font-size:12px;border:0;background:transparent;color:inherit;opacity:.6;cursor:pointer}
+.wish-exec-ask{max-height:74vh;overflow:auto}
+.wish-exec-ask-item{margin:8px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.wish-exec-ask-item:last-of-type{border-bottom:0}
+.wish-exec-ask-row button.picked{border-color:var(--accent,#2563EB);background:color-mix(in srgb,var(--accent,#2563EB) 18%,transparent);font-weight:700}
 .wish-preview{margin:8px 0;overflow-x:auto;overflow-y:hidden}
 .wish-preview svg{display:block}
 .wish-preview .pv-node{fill:var(--panel,#fff);stroke:var(--line);stroke-width:1}
@@ -5317,29 +5321,39 @@ function wishPendingExecutors(draft){
   return draft.steps.map((step,index)=>({step,index}))
     .filter(entry=>entry.step&&entry.step.type==='event_dispatch'&&!WISH_EXECUTORS.includes(String((entry.step.params||{}).executor||'')));
 }
-function askWishExecutor(draft,list,at){
+function askWishExecutor(draft,list){
   let box=document.getElementById('wish-exec-ask');
   if(!box){
     box=document.createElement('div');
     box.id='wish-exec-ask';box.className='wish-exec-ask';
     document.body.appendChild(box);
   }
-  const step=list[at].step;
-  const task=String((step.params&&step.params.task)||'（没写任务）').slice(0,60);
+  // 一次把所有待定的事件列出来，省得一句一句问。每个都选完才提交。
+  const picks=list.map(()=>'');
   box.hidden=false;
-  box.innerHTML='<strong>这一步派给谁？</strong>'
-    +'<p>第 '+(at+1)+' 个事件 · '+safe(task)+'</p>'
-    +'<div class="wish-exec-ask-row">'+[['marvis','小马'],['codex','前辈'],['antigravity','Gemini']]
-      .map(([value,label])=>'<button type="button" data-wish-exec-pick="'+value+'">'+label+'</button>').join('')+'</div>'
+  box.innerHTML='<strong>'+(list.length>1?'这几个事件分别派给谁？':'这一步派给谁？')+'</strong>'
+    +list.map((entry,i)=>{
+      const task=String((entry.step.params&&entry.step.params.task)||'（没写任务）').slice(0,50);
+      return '<div class="wish-exec-ask-item" data-exec-item="'+i+'">'
+        +'<p>第 '+(entry.index+1)+' 个事件 · '+safe(task)+'</p>'
+        +'<div class="wish-exec-ask-row">'+[['marvis','小马'],['codex','前辈'],['antigravity','Gemini']]
+          .map(([value,label])=>'<button type="button" data-wish-exec-pick="'+value+'" data-exec-at="'+i+'">'+label+'</button>').join('')+'</div>'
+        +'</div>';
+    }).join('')
     +'<button type="button" class="wish-exec-ask-cancel">取消</button>';
   box.querySelectorAll('button[data-wish-exec-pick]').forEach(btn=>{
     btn.onclick=()=>{
       // 弹窗开着的时候草稿可能已经被「不要」丢掉了，这时候不能再提交。
       if(wishDraft!==draft){box.hidden=true;box.innerHTML='';return;}
-      (step.params??={}).executor=btn.dataset.wishExecPick;
-      box.hidden=true;box.innerHTML='';
-      if(at+1<list.length)askWishExecutor(draft,list,at+1);
-      else commitWishDraft(draft);
+      const at=Number(btn.dataset.execAt);
+      picks[at]=btn.dataset.wishExecPick;
+      const row=box.querySelector('[data-exec-item="'+at+'"]');
+      if(row)row.querySelectorAll('button[data-wish-exec-pick]').forEach(b=>b.classList.toggle('picked',b===btn));
+      if(picks.every(Boolean)){
+        list.forEach((entry,i)=>{(entry.step.params??={}).executor=picks[i];});
+        box.hidden=true;box.innerHTML='';
+        commitWishDraft(draft);
+      }
     };
   });
   box.querySelector('.wish-exec-ask-cancel').onclick=()=>{box.hidden=true;box.innerHTML='';drawWish();};
@@ -5351,7 +5365,7 @@ function applyWishDraft(){
   if(!draft)return;
   if(['flow','compound'].includes(draft.kind)){
     const pending=wishPendingExecutors(draft);
-    if(pending.length){askWishExecutor(draft,pending,0);return;}
+    if(pending.length){askWishExecutor(draft,pending);return;}
   }
   commitWishDraft(draft);
 }
