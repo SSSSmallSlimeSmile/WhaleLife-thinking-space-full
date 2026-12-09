@@ -170,6 +170,11 @@ dialog:has(.inventory-source,.node-dialog-page){max-width:min(760px,92vw)}
 .wish-compose #wish-send{align-self:stretch}
 .wish-draft{padding:10px;margin:8px 0;border:1px solid var(--line);border-radius:8px}
 .wish-draft ol{padding-left:21px}
+.wish-draft li small{opacity:.6;margin-left:6px}
+.wish-raw{margin:6px 0}
+.wish-raw summary{cursor:pointer;font-size:12px;opacity:.7}
+.wish-raw pre{margin:4px 0 0;max-height:160px;overflow:auto;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-all}
+.wish-draft-actions{display:flex;gap:8px}
 .side.wish-dock{width:390px;max-width:45vw;display:flex;flex-direction:column}
 .wish-dock-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .wish-dock-tabs [aria-pressed="true"]{color:var(--accent);border-color:var(--accent)}
@@ -465,7 +470,7 @@ button.market-entry{background:transparent}
   <p class="muted" id="wish-status"></p>
   <p id="wish-connection" class="muted">连接真实的__PERSONA__时，请启动本地桥接后，打开 <a href="http://127.0.0.1:9281/" target="_blank" rel="noopener">WhaleLife 连接版</a>。</p>
   <div id="wish-messages" class="wish-messages" role="log" aria-label="许愿聊天记录"></div>
-  <div class="wish-draft" id="wish-draft" hidden><strong>待加入工作台</strong><p><span></span></p><ol></ol><button type="button" id="wish-apply">确认加入</button></div>
+  <div class="wish-draft" id="wish-draft" hidden><strong>待加入工作台</strong><p><span></span></p><ol></ol><details class="wish-raw"><summary>看原始草稿</summary><pre></pre></details><div class="wish-draft-actions"><button type="button" id="wish-apply">确认加入</button><button type="button" id="wish-discard">不要</button></div></div>
   <form id="wish-form">
     <div class="wish-controls"><label class="wish-kind"><span class="sr-only">许愿类型</span><select id="wish-kind" aria-label="许愿类型"></select></label><button type="button" id="wish-attach">带入选中节点</button><span id="wish-context" class="muted" hidden></span></div>
     <label id="wish-password-row" hidden>WhaleLife 控制台密码<input id="wish-password" type="password" autocomplete="current-password"></label>
@@ -4869,8 +4874,12 @@ function drawWish(){saveWishLog();
   actions.hidden=!wishDraft;
   if(wishDraft){
     actions.querySelector('span').textContent=wishDraft.name+' · '+wishKinds.find(([kind])=>kind===wishDraft.kind)[1];
-    actions.querySelector('ol').innerHTML=wishDraft.steps?.map(step=>'<li>'+safe(getTool(step.type).name)+'</li>').join('')||
+    actions.querySelector('ol').innerHTML=wishDraft.steps?.map((step,index)=>{
+      const from=step.link?('<small>接'+(step.link==='default'?'上一步':safe(step.link))+'</small>'):'';
+      return '<li>'+safe(getTool(step.type).name)+from+'</li>';
+    }).join('')||
       [wishDraft.input?'输入：'+wishDraft.input:'',wishDraft.output?'输出：'+wishDraft.output:''].filter(Boolean).map(label=>'<li>'+safe(label)+'</li>').join('');
+    actions.querySelector('.wish-raw pre').textContent=JSON.stringify(wishDraft,null,2);
   }
 }
 function showWish(){
@@ -4882,6 +4891,10 @@ function showWish(){
   }else if(!flow)wishPanel.hidden=false;
   updateWishLauncher();
   wishPanel.querySelector('#wish-text').focus();
+}
+function discardWishDraft(){
+  if(!wishDraft)return;
+  wishDraft=null;drawWish();
 }
 function applyWishDraft(){
   const draft=wishDraft;
@@ -5001,6 +5014,7 @@ function initWish(){
 }
   initWishKind();
 wishPanel.querySelector('#wish-apply').onclick=applyWishDraft;
+wishPanel.querySelector('#wish-discard').onclick=discardWishDraft;
   wishPanel.querySelector('#wish-dock').onclick=dockWish;
   wishPanel.querySelector('#wish-attach').onclick=toggleWishContext;
   bindWishWindowHandle(wishPanel.querySelector('.wish-panel-top'),false);
