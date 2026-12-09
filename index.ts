@@ -3101,6 +3101,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       edges,
       // 跑这次时的画布快照；没有就不写这个字段，页面自己判断「没同步过」。
       ...(t.canvas ? { canvas: t.canvas } : {}),
+      // 整轮就拦下、一步没派时（缺参数、没确认副作用、工具不可用），原因在 t.error 里。
+      // 不带上它，组卡只能显示「0 步」，看不出为什么没跑。
+      ...(t.error ? { error: t.error } : {}),
       totals: {
         ms: totalMs,
         steps: steps.length,

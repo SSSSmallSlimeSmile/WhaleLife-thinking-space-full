@@ -61,6 +61,8 @@ main{padding:16px 20px 60px;max-width:1180px;margin:0 auto}
 .srcbtn{background:transparent;border:1px solid var(--line);color:var(--mute);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer}
 .srcbtn.on{color:inherit;border-color:currentColor;font-weight:600}
 .src{margin-left:6px;font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
+.gerr{margin:6px 0 0;padding:6px 10px;border-radius:8px;background:#FEF2F2;border:1px solid #FECACA;
+  color:#B42318;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 </head>
 <body>
@@ -124,6 +126,7 @@ function render(){
       '<span class="sub">'+g.totals.steps+(g.source==='execution'?' 次调用':' 步')+(g.totals.failed?' · '+g.totals.failed+' 失败':'')+(g.dropped?' · 还有 '+g.dropped+' 条未画':'')+'</span>'+
       '<span class="gmeta">'+fmt(total)+' · '+esc(g.groupId)+'</span></div>';
     html+='<div class="wish">许愿：<b>'+esc(g.wish&&g.wish.text||'')+'</b></div>';
+    if(g.error) html+='<div class="gerr" title="'+esc(g.error)+'">'+esc(g.error)+'</div>';
     if(open){
       html+='<div class="chain">';
       (g.events||[]).forEach(function(ev,i){
