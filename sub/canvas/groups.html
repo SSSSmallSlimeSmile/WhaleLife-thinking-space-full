@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>事件组 · 思维空间</title>
+<style>
+:root{--ink:#0F172A;--mute:#64748B;--line:#E2E6EE;--track:#F8FAFC;--track-line:#DDE3EC;
+  --ok:#0D9488;--failed:#C93B32;--uncertain:#D97706;--skipped:#9CA3AF;--blocked:#5B708B;}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;
+  padding:14px 20px;border-bottom:1px solid var(--line);background:#fff}
+h1{margin:0;font-size:15px;font-weight:600}
+.sub{color:var(--mute);font-size:12px}
+button{font:inherit;font-size:12px;padding:5px 12px;border:1px solid var(--line);border-radius:8px;
+  background:#fff;color:var(--ink);cursor:pointer}
+button:hover{background:#F1F5F9}
+main{padding:16px 20px 60px;max-width:1180px;margin:0 auto}
+.group{border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 2px rgba(15,23,42,.04);
+  padding:14px 16px;margin-bottom:14px}
+.ghead{display:flex;align-items:center;gap:10px;cursor:pointer}
+.gtitle{font-weight:600}
+.gmeta{margin-left:auto;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+.dot{width:9px;height:9px;border-radius:50%;flex:none}
+.dot.ok{background:var(--ok)}
+.dot.failed{background:var(--failed);border-radius:2px;transform:rotate(45deg)}
+.dot.uncertain{background:transparent;border:2.5px solid var(--uncertain)}
+.dot.skipped{background:var(--skipped);border-radius:1px;height:3px;width:11px}
+.dot.blocked,.dot.empty{background:transparent;border:2px solid var(--blocked)}
+.wish{margin:10px 0 4px;padding:8px 10px;border-radius:8px;background:var(--track);
+  color:var(--mute);font-size:12px}
+.wish b{color:var(--ink);font-weight:600}
+.chain{display:flex;gap:0;overflow-x:auto;padding:10px 2px 4px}
+.ev{flex:none;width:196px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px;
+  cursor:pointer}
+.ev:hover{border-color:#CBD5E1}
+.ev.sel{border-color:#94A3B8;box-shadow:0 0 0 2px #E2E8F0}
+.ev .top{display:flex;align-items:center;gap:6px}
+.ev .tool{font-size:13px;font-weight:600}
+.ev .ms{margin-left:auto;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+.ev .plug{font-size:11px;color:var(--mute);margin-top:2px}
+.ev .bar{height:2px;margin-top:6px;background:#EEF2F7;border-radius:1px;overflow:hidden}
+.ev .bar i{display:block;height:100%;background:var(--ok)}
+.ev.s-failed .bar i{background:var(--failed)}
+.ev.s-uncertain .bar i{background:var(--uncertain)}
+.ev.s-skipped .bar i{background:var(--skipped)}
+.arrow{flex:none;align-self:center;width:26px;text-align:center;color:#CBD5E1;font-size:13px}
+.detail{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--track);
+  border:1px solid var(--track-line);max-height:280px;overflow:auto;overscroll-behavior:contain}
+.detail h4{margin:0 0 6px;font-size:12px;color:var(--mute);font-weight:600;letter-spacing:.02em}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:4px 10px;font-size:12px;margin-bottom:10px}
+.kv .k{color:var(--mute)}
+.kv .v{font-family:ui-monospace,Consolas,monospace;word-break:break-all;white-space:pre-wrap;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.kv .v.open{display:block}
+.kv .v:after{}
+.more{font-size:11px;color:var(--mute);margin-left:4px;cursor:pointer;user-select:none}
+.empty{padding:36px 0;text-align:center;color:var(--mute)}
+</style>
+</head>
+<body>
+<header>
+  <h1>事件组</h1>
+  <span class="sub" id="meta">还没拉</span>
+  <button id="refresh" style="margin-left:auto">刷新</button>
+</header>
+<main id="root"><div class="empty">读中…</div></main>
+<script>
+var URL='/plugins/thinking-space/traces';
+var state={groups:[],open:{},sel:{},at:''};
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function fmt(ms){ if(!isFinite(ms)) return '—'; return ms<1000? Math.round(ms)+'ms' : (ms/1000).toFixed(1)+'s'; }
+function statusCN(s){return {ok:'成功',failed:'失败',uncertain:'结果不明',skipped:'跳过',blocked:'缺前置',empty:'没数据'}[s]||s;}
+function brief(v){
+  if(v===null||v===undefined) return '—';
+  if(Array.isArray(v)) return '['+v.length+' 项]';
+  if(typeof v==='object'){var k=Object.keys(v);return '{ '+k.length+' 键: '+(k.slice(0,3).join(', ')+(k.length>3?'…':''))+' }';}
+  var s=String(v); return s.length>80? s.slice(0,80)+'…' : s;
+}
+function kvBlock(obj){
+  if(obj===null||obj===undefined) return '<div class="kv"><span class="k">—</span><span class="v">—</span></div>';
+  if(typeof obj!=='object') return '<div class="kv"><span class="k">值</span><span class="v">'+esc(obj)+'</span></div>';
+  var out='';
+  Object.keys(obj).forEach(function(k){
+    var v=obj[k], txt;
+    if(v===null||v===undefined) txt='—';
+    else if(Array.isArray(v)) txt='['+v.length+' 项] '+(v.length?brief(v[0]):'');
+    else if(typeof v==='object') txt=brief(v);
+    else txt=String(v);
+    var long=txt.length>60;
+    out+='<span class="k">'+esc(k)+'</span><span class="v'+(long?'':'')+'">'+esc(txt)+(long?'<span class="more" data-more="1">展开 ('+txt.length+'字)</span>':'')+'</span>';
+  });
+  return '<div class="kv">'+out+'</div>';
+}
+function render(){
+  var root=document.getElementById('root');
+  if(!state.groups.length){ root.innerHTML='<div class="empty">还没有回执。跑一条技能，这里就会出现。</div>'; return; }
+  var html='';
+  state.groups.forEach(function(g){
+    var open=!!state.open[g.groupId];
+    var total=g.totals&&g.totals.ms||0;
+    html+='<section class="group" data-group="'+esc(g.groupId)+'">';
+    html+='<div class="ghead">'+
+      '<span class="dot '+(g.status||'ok')+'"></span>'+
+      '<span class="gtitle">'+esc(g.title)+'</span>'+
+      '<span class="sub">'+g.totals.steps+' 步'+(g.totals.failed?' · '+g.totals.failed+' 失败':'')+'</span>'+
+      '<span class="gmeta">'+fmt(total)+' · '+esc(g.groupId)+'</span></div>';
+    html+='<div class="wish">许愿：<b>'+esc(g.wish&&g.wish.text||'')+'</b></div>';
+    if(open){
+      html+='<div class="chain">';
+      (g.events||[]).forEach(function(ev,i){
+        if(i) html+='<div class="arrow">→</div>';
+        var pct=total? Math.max(4,Math.round(ev.ms/total*100)) : 4;
+        var sel=state.sel[g.groupId]===ev.id?' sel':'';
+        html+='<div class="ev s-'+esc(ev.status)+sel+'" data-event="'+esc(ev.id)+'">'+
+          '<div class="top"><span class="dot '+(ev.status||'ok')+'"></span>'+
+          '<span class="tool">'+esc(ev.tool)+'</span><span class="ms">'+fmt(ev.ms)+'</span></div>'+
+          '<div class="plug">'+esc(ev.plugin)+' · '+statusCN(ev.status)+'</div>'+
+          '<div class="bar"><i style="width:'+pct+'%"></i></div></div>';
+      });
+      html+='</div>';
+      var sid=state.sel[g.groupId];
+      if(sid){
+        var ev=(g.events||[]).filter(function(x){return x.id===sid;})[0];
+        if(ev){
+          html+='<div class="detail"><h4>入参 '+esc(ev.id)+'</h4>'+kvBlock(ev.detail&&ev.detail.input)+
+                '<h4>回执</h4>'+kvBlock(ev.detail&&ev.detail.output)+
+                (ev.error?'<h4>错误</h4><div class="kv"><span class="v" style="color:#C93B32">'+esc(ev.error)+'</span></div>':'')+
+                '</div>';
+        }
+      }
+    }
+    html+='</section>';
+  });
+  root.innerHTML=html;
+}
+function load(){
+  document.getElementById('meta').textContent='读中…';
+  fetch(URL,{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null;}).then(function(d){
+    if(!d||!d.ok){document.getElementById('meta').textContent='读不到：'+(d&&d.error||'接口没回');return;}
+    state.groups=d.groups||[]; state.at=d.at||'';
+    var q=new URLSearchParams(location.search);
+    if(q.get('open')==='1'&&state.groups[0]) state.open[state.groups[0].groupId]=true;
+    if(q.get('sel')&&state.groups[0]) state.sel[state.groups[0].groupId]=q.get('sel');
+    document.getElementById('meta').textContent=state.groups.length+' 组 · '+new Date(state.at).toLocaleTimeString();
+    render();
+  }).catch(function(e){document.getElementById('meta').textContent='请求失败：'+e.message;});
+}
+document.addEventListener('click',function(e){
+  var more=e.target.closest('[data-more]');
+  if(more){ var v=more.parentNode; v.classList.toggle('open'); return; }
+  var gh=e.target.closest('.ghead');
+  if(gh){ var id=gh.parentNode.getAttribute('data-group'); state.open[id]=!state.open[id]; render(); return; }
+  var ev=e.target.closest('.ev');
+  if(ev){ var g=ev.closest('.group').getAttribute('data-group'); var eid=ev.getAttribute('data-event');
+    state.sel[g]=state.sel[g]===eid?null:eid; render(); }
+});
+document.getElementById('refresh').addEventListener('click',load);
+load();
+setInterval(function(){ if(!document.hidden) load(); }, 5000);
+</script>
+</body>
+</html>

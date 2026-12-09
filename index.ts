@@ -2836,6 +2836,57 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     }
   });
 
+  // 事件组：把回执（trace）按 L1 契约摊成组，画布轮询它。
+  function traceToGroup(t: RunResult) {
+    const steps = Array.isArray(t.steps) ? t.steps : [];
+    const edges: { from: string; to: string; kind: "trigger" | "seq" }[] = [];
+    if (steps.length) edges.push({ from: "wish", to: steps[0].id, kind: "trigger" });
+    for (let i = 1; i < steps.length; i += 1) edges.push({ from: steps[i - 1].id, to: steps[i].id, kind: "seq" });
+    const totalMs = steps.reduce((sum, step) => sum + (Number.isFinite(step.elapsedMs) ? step.elapsedMs : 0), 0);
+    return {
+      groupId: t.runId,
+      title: t.skill,
+      // 上游没有"许愿原话"这个字段，只能如实用技能名；不编造参数。
+      wish: { text: `运行技能 ${t.skill}`, skill: t.skill },
+      status: t.status,
+      events: steps.map(step => ({
+        id: step.id,
+        tool: step.tool,
+        plugin: step.plugin,
+        status: step.status,
+        ms: step.elapsedMs,
+        error: step.error,
+        detail: { input: step.input ?? null, output: step.output ?? null },
+      })),
+      edges,
+      totals: { ms: totalMs, steps: steps.length, failed: steps.filter(step => step.status === "failed").length },
+    };
+  }
+  const tracesHandler = async (req: any, res: any) => {
+    const sendJson = (status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    if (String(req.method ?? "GET").toUpperCase() !== "GET") return sendJson(405, { ok: false, error: "只支持 GET。" });
+    const groups = [...traces.values()].slice(-20).reverse().map(traceToGroup);
+    return sendJson(200, { ok: true, at: new Date().toISOString(), groups });
+  };
+  // ctx.web.api 只注册 POST，画布是 GET，所以两头都挂。
+  ctx.web.page("/plugins/thinking-space/traces", tracesHandler, { title: "事件组", navigation: false });
+  ctx.web.api("/plugins/thinking-space/traces", tracesHandler);
+
+  // 事件组页面：自包含 HTML，读 /traces 轮询渲染。
+  ctx.web.page("/plugins/thinking-space/groups", async (_req: any, res: any) => {
+    try {
+      const body = readFileSync(join(here, "sub", "canvas", "groups.html"), "utf8");
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(body);
+    } catch (error) {
+      res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(error instanceof Error ? error.message : String(error));
+    }
+  }, { title: "事件组", navigation: false });
+
   ctx.web.api("/plugins/thinking-space/publish", async (req: any, res: any) => {
     const json = (status: number, body: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
