@@ -4,7 +4,7 @@
  */
 import type { Context } from "whalelife";
 import { dirname, join, resolve } from "node:path";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** 展示用字段：日常版宿主认识 displayName，上游宿主没有。类型上补一次，
@@ -1078,15 +1078,83 @@ export function apply(ctx: Context) {
   }
   sweepUninstalled();
   const traces = new Map<string, RunResult>();
-  const traceTtl = 60 * 60 * 1000;
   const taskRuns = new Map<string, { runId: string; at: number }>();
   const TASK_REUSE_MS = 60 * 60 * 1000;
-  function remember(id: string, value: RunResult) {
-    traces.set(id, value);
-    const cutoff = Date.now() - traceTtl;
-    for (const [key, item] of traces) {
-      if (Number(key.split("_")[1]) < cutoff) traces.delete(key);
+  /** 回执落盘目录。/plugins/thinking-space/data/traces/<YYYY-MM-DD>/<runId>.json */
+  const tracesDir = join(here, "data", "traces");
+  const traceKeepDays = 7;
+  let lastSweepDay = "";
+  function dayStamp(at = Date.now()) {
+    return new Date(at).toISOString().slice(0, 10);
+  }
+  function sweepTraces() {
+    const today = dayStamp();
+    if (today === lastSweepDay) return;
+    lastSweepDay = today;
+    try {
+      const edge = Date.now() - traceKeepDays * 86400000;
+      for (const name of readdirSync(tracesDir)) {
+        const at = Date.parse(name + "T23:59:59Z");
+        if (Number.isFinite(at) && at < edge) {
+          rmSync(join(tracesDir, name), { recursive: true, force: true });
+          ctx.logger.info(`思维空间：清掉过期的回执目录 ${name}`);
+        }
+      }
+    } catch { /* 目录还没建过就算了 */ }
+  }
+  function persistTrace(id: string, value: RunResult) {
+    try {
+      const dir = join(tracesDir, dayStamp());
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, id + ".json"), JSON.stringify({ ...value, savedAt: Date.now() }), "utf8");
+      sweepTraces();
+    } catch (error) {
+      ctx.logger.warn(`思维空间：回执 ${id} 没落盘`, error);
     }
+  }
+  function loadTraces() {
+    try {
+      const edge = Date.now() - traceKeepDays * 86400000;
+      for (const day of readdirSync(tracesDir)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+        if (Date.parse(day + "T23:59:59Z") < edge) continue;
+        for (const name of readdirSync(join(tracesDir, day))) {
+          if (!name.endsWith(".json")) continue;
+          const id = name.slice(0, -5);
+          try {
+            traces.set(id, JSON.parse(readFileSync(join(tracesDir, day, name), "utf8")) as RunResult);
+          } catch { /* 坏文件跳过 */ }
+        }
+      }
+      if (traces.size) ctx.logger.info(`思维空间：从磁盘捞回 ${traces.size} 条回执`);
+      trimTraces();
+    } catch { /* 没有目录就空着 */ }
+  }
+  function findTraceFromDisk(id: string): RunResult | undefined {
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) return undefined;
+    try {
+      for (const day of readdirSync(tracesDir)) {
+        const file = join(tracesDir, day, id + ".json");
+        if (!existsSync(file)) continue;
+        return JSON.parse(readFileSync(file, "utf8")) as RunResult;
+      }
+    } catch { /* 没目录就当没有 */ }
+    return undefined;
+  }
+  loadTraces();
+  /** 内存里只留最近 60 条；老的照样能从磁盘查回来。 */
+  function trimTraces() {
+    while (traces.size > 60) {
+      const first = traces.keys().next().value as string | undefined;
+      if (first === undefined) break;
+      traces.delete(first);
+    }
+  }
+  function remember(id: string, value: RunResult) {
+    traces.delete(id);
+    traces.set(id, value);
+    persistTrace(id, value);
+    trimTraces();
   }
   function blocked(runId: string, skillId: string, error: string, steps: StepResult[] = []): RunResult {
     const result: RunResult = { status: "blocked", runId, skill: skillId, steps, error };
@@ -2359,7 +2427,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     schema: { type: "object", additionalProperties: false, properties: { runId: { type: "string" } } },
     async run(args) {
       if (args?.runId) {
-        const hit = traces.get(args.runId);
+        const hit = traces.get(args.runId) ?? findTraceFromDisk(args.runId);
         if (!hit) return { status: "ok", found: false, runId: args.runId };
         return { status: "ok", found: true, trace: hit };
       }
