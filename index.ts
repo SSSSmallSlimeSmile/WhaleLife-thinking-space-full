@@ -45,12 +45,13 @@ const defaultTriggerPhrase = "XXX，你学会了吗？";
 const idPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 const parameterPattern = /^[\p{L}_][\p{L}\p{N}_-]{0,63}$/u;
 const referencePattern = /^([\p{L}\p{N}_-]+)(?:((?:\.[\p{L}_][\p{L}\p{N}_-]*|\[\d+\])+))?$/u;
+const LLM_TOOL = "llm";
 const types = ["string", "integer", "number", "boolean", "object", "array"] as const;
 const dangers = ["safe", "ask", "full"] as const;
 type Danger = typeof dangers[number];
 type JsonObject = Record<string, unknown>;
 type Parameter = { name: string; type: typeof types[number]; required: boolean; aliases?: string[]; label?: string };
-type Step = { id: string; tool: string; plugin: string; params: JsonObject; next: string | null; when?: string; foreach?: string };
+type Step = { id: string; tool: string; plugin: string; params: JsonObject; next: string | null; when?: string; foreach?: string; dependsOn?: string[] };
 type Scope = { item?: unknown; index?: number };
 type Skill = { schemaVersion: 1; id: string; name: string; description: string; kind: "single" | "composite"; params: Parameter[]; steps: Step[]; danger: Danger; revision?: number; useWhen?: string; notFor?: string; outputs?: string };
 type Store = { schemaVersion: 1; skills: Skill[] };
@@ -94,6 +95,17 @@ function withoutMeta(value: unknown): unknown {
 }
 function record(value: unknown): value is JsonObject {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+function hasParallelUnsupportedParams(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasParallelUnsupportedParams);
+  return record(value) && (["$try", "$rank", "rank"].some(key => Object.hasOwn(value, key)) ||
+    Object.values(value).some(hasParallelUnsupportedParams));
+}
+function parallelMode(steps: unknown[]): "serial" | "fallback" | "parallel" {
+  const declared = steps.filter((step): step is JsonObject => record(step) && Object.hasOwn(step, "dependsOn"));
+  if (!declared.length) return "serial";
+  return declared.some(step => step.when !== undefined || step.foreach !== undefined ||
+    step.tool === LLM_TOOL || hasParallelUnsupportedParams(step.params)) ? "fallback" : "parallel";
 }
 function validId(value: unknown): value is string {
   return typeof value === "string" && idPattern.test(value) && !unsafeKey(value);
@@ -195,6 +207,8 @@ function validateSkill(id: unknown, spec: unknown, catalog: Map<string, ToolCont
   if (!Array.isArray(spec.steps) || spec.steps.length < 1 || spec.steps.length > maxSteps ||
     (kind === "single" ? spec.steps.length !== 1 : spec.steps.length < 2)) throw new Error("单步技能须有 1 步，复合技能须有 2–20 步。");
   const chain = spec.steps;
+  const mode = parallelMode(chain);
+  const parallelIds = mode === "parallel" ? new Set<string>(chain.filter(item => record(item) && validId(item.id)).map(item => item.id)) : undefined;
   const previous = new Set<string>();
   const steps: Step[] = chain.map((item, index) => {
     if (!record(item) || !validId(item.id) || previous.has(item.id) || declared.has(item.id)) throw new Error("第 " + (index + 1) + " 步的 ID 无效、重复或与参数重名。");
@@ -229,7 +243,10 @@ function validateSkill(id: unknown, spec: unknown, catalog: Map<string, ToolCont
       }
       checkRefName(text, declared, previous, item.id + " 的 when");
     }
-    try { validateValue(item.params, declared, previous, foreach ? new Set(["item", "index"]) : undefined); }
+    const dependsOn = item.dependsOn;
+    if (dependsOn !== undefined && (!Array.isArray(dependsOn) || !dependsOn.every(validId)))
+      throw new Error(item.id + " 的 dependsOn 须为步骤 ID 列表。");
+    try { validateValue(item.params, declared, parallelIds ?? previous, foreach ? new Set(["item", "index"]) : undefined); }
     catch (error) { throw new Error(item.id + "：" + (error as Error).message); }
     if (record(properties)) {
       for (const [field, value] of Object.entries(item.params)) {
@@ -240,7 +257,7 @@ function validateSkill(id: unknown, spec: unknown, catalog: Map<string, ToolCont
     }
     previous.add(item.id);
     return { id: item.id, tool: tool.name, plugin: tool.plugin ?? "", params: item.params, next,
-      ...(when ? { when } : {}), ...(foreach ? { foreach } : {}) };
+      ...(when ? { when } : {}), ...(foreach ? { foreach } : {}), ...(dependsOn !== undefined ? { dependsOn } : {}) };
   });
   return { schemaVersion: 1, id, name, description, kind, params, steps, danger: dangerFor(steps, catalog, "full"),
     ...(useWhen ? { useWhen } : {}), ...(notFor ? { notFor } : {}), ...(outputs ? { outputs } : {}) };
@@ -248,7 +265,135 @@ function validateSkill(id: unknown, spec: unknown, catalog: Map<string, ToolCont
 
 // ---- 执行器：第二阶段 ----
 type RunStatus = "ok" | "empty" | "failed" | "uncertain" | "blocked" | "skipped";
-type StepResult = { id: string; tool: string; plugin: string; status: RunStatus; elapsedMs: number; input: unknown; output: unknown; error?: string; attempts?: { value: unknown; status: string; elapsedMs: number; error?: string }[]; tries?: { key: string; hit: number; total: number }[] };
+type StepResult = { id: string; tool: string; plugin: string; status: RunStatus; elapsedMs: number; startedAt?: number; endedAt?: number; input: unknown; output: unknown; error?: string; attempts?: { value: unknown; status: string; elapsedMs: number; error?: string }[]; tries?: { key: string; hit: number; total: number }[] };
+
+type ParallelStep = Step & { dependsOn: string[] };
+function planParallelSteps(skill: Pick<Skill, "steps" | "params">): ParallelStep[][] {
+  const steps = skill.steps.map((step): ParallelStep => {
+    if (!Array.isArray(step.dependsOn) || !step.dependsOn.every(validId))
+      throw new Error(step.id + " 的 dependsOn 无效。并行技能每一步都须声明 dependsOn，无依赖填 []。");
+    return { ...step, dependsOn: step.dependsOn };
+  });
+  const byId = new Map(steps.map(step => [step.id, step]));
+  if (byId.size !== steps.length) throw new Error("并行技能的步骤 ID 有重复。");
+  const depths = new Map<string, number>();
+  const visiting = new Set<string>();
+  const depthOf = (step: ParallelStep): number => {
+    const cached = depths.get(step.id);
+    if (cached !== undefined) return cached;
+    if (visiting.has(step.id)) {
+      const path = [...visiting];
+      throw new Error("循环依赖：" + [...path.slice(path.indexOf(step.id)), step.id].join(" → "));
+    }
+    visiting.add(step.id);
+    let depth = 0;
+    for (const id of step.dependsOn) {
+      const dependency = byId.get(id);
+      if (!dependency) throw new Error(step.id + " 依赖不存在的步骤 " + id + "。");
+      depth = Math.max(depth, depthOf(dependency) + 1);
+    }
+    visiting.delete(step.id);
+    depths.set(step.id, depth);
+    return depth;
+  };
+  const layers: ParallelStep[][] = [];
+  for (const step of steps) (layers[depthOf(step)] ??= []).push(step);
+  const declared = new Set(skill.params.map(param => param.name));
+  const earlier = new Set<string>();
+  for (const layer of layers) {
+    for (const step of layer) {
+      try { validateValue(step.params, declared, earlier); }
+      catch (error) { throw new Error(step.id + " 的并行参数引用无效，只能引用已声明参数或更早层的步骤。" + (error as Error).message); }
+    }
+    for (const step of layer) earlier.add(step.id);
+  }
+  return layers;
+}
+
+async function runParallelSteps(
+  layers: ParallelStep[][], params: JsonObject, running: Set<string>, snapshot: () => void,
+  track: (result: StepResult) => StepResult, call: (step: StepResult) => Promise<unknown>,
+  timeout: number, signal?: AbortSignal,
+): Promise<RunStatus> {
+  const start = performance.now();
+  const offset = () => Math.round(performance.now() - start);
+  const previous = new Map<string, unknown>();
+  const completed = new Map<string, StepResult>();
+  const pending = new Set<string>();
+  const statuses = new Set<RunStatus>();
+  const finish = (result: StepResult) => {
+    running.delete(result.id);
+    result.endedAt = offset();
+    if (result.startedAt !== undefined) result.elapsedMs = result.endedAt - result.startedAt;
+    if (result.status === "ok") previous.set(result.id, result.output);
+    completed.set(result.id, result);
+    statuses.add(result.status);
+    track(result);
+  };
+  const runStep = async (step: ParallelStep, result: StepResult) => {
+    const upstream = step.dependsOn.find(id => completed.get(id)?.status !== "ok");
+    if (upstream !== undefined) {
+      result.status = "skipped";
+      result.error = "上游 " + upstream + " 失败，这一步没跑";
+      return;
+    }
+    if (signal?.aborted) {
+      result.status = "uncertain";
+      result.error = "运行已取消，这一步没跑。";
+      return;
+    }
+    result.input = fill(step.params, params, previous);
+    if (unresolved(withoutMeta(result.input))) {
+      result.status = "empty";
+      result.error = "上游没有提供所需字段或可选参数未填写，这一步没跑。";
+      return;
+    }
+    result.startedAt = offset();
+    running.add(step.id);
+    snapshot();
+    const work = call(result);
+    pending.add(step.id);
+    const release = () => { pending.delete(step.id); };
+    void work.then(release, release);
+    const raw = await withTimeout(work, timeout, step.tool);
+    const output = record(raw) && Object.hasOwn(raw, "receipt") ? raw.receipt
+      : record(raw) && Object.hasOwn(raw, "result") ? raw.result : raw;
+    const business = record(output) && output.status === "error" ? output.error : null;
+    const failure = business ?? smellBusinessFailure(output);
+    if (failure || (record(output) && output.status === "error")) {
+      result.status = "failed";
+      result.error = typeof failure === "string" ? failure
+        : (record(failure) ? [failure.code, failure.message].filter(Boolean).join("：") : "") || "工具返回了业务错误。";
+      return;
+    }
+    result.output = output;
+  };
+  for (const layer of layers) {
+    const queue = layer.values();
+    const worker = async () => {
+      for (const step of queue) {
+        const result: StepResult = { id: step.id, tool: step.tool, plugin: step.plugin, status: "ok", elapsedMs: 0, input: null, output: null };
+        try {
+          await runStep(step, result);
+        } catch (error) {
+          result.error = error instanceof Error ? error.message : String(error);
+          result.status = /超时|timeout|结果未知/i.test(result.error) ? "uncertain" : "failed";
+        }
+        finish(result);
+        // 超时只结束等待。底层调用仍占用槽位，不能用这个 worker 再派一步。
+        if (pending.has(step.id)) return;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4 - pending.size, layer.length) }, worker));
+    for (const step of queue) {
+      const upstream = step.dependsOn.find(id => completed.get(id)?.status !== "ok");
+      finish({ id: step.id, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs: 0, input: null, output: null,
+        error: upstream === undefined ? "并发槽仍被超时的工具调用占用，这一步没跑。" : "上游 " + upstream + " 失败，这一步没跑" });
+    }
+  }
+  const priority: RunStatus[] = ["uncertain", "failed", "empty", "skipped"];
+  return priority.find(status => statuses.has(status)) ?? "ok";
+}
 type CutNote = { key: string; kept: unknown; droppedCount: number };
 type TrimNote = { from: number; to: number; dropped: { id: string; tool: string; why: string }[]; revision: number; cut?: CutNote[] };
 type RelevanceNote = { status: "matched" | "weak" | "unrelated" | "unassessed"; hits: number; terms: number; ratio: number; basis: string };
@@ -1336,14 +1481,16 @@ export function apply(ctx: Context) {
   }
   /** 把跑过的步骤状态刷到画布快照的节点上。
    *  节点 id（n0 起）和技能步骤 id（n1 起）不同源，先试 id，再按位置兜底——技能摊到画布上就是按步骤顺序生成的。
-   *  runningIndex 给了就把那一格标成「正在跑」，让运行记录里的画布能看出走到哪了。 */
-  function paintCanvasStatuses(canvas: any, steps: StepResult[], runningIndex?: number | null) {
+   *  串行用当前下标，并行用定义顺序把完成记录和运行中的步骤对回画布。 */
+  function paintCanvasStatuses(canvas: any, steps: StepResult[], runningIndex?: number | null,
+    parallel?: { order: string[]; running: Set<string> }) {
     if (!canvas || !Array.isArray(canvas.nodes)) return;
     const ordered = [...canvas.nodes].sort((a: any, b: any) => (a.x ?? 0) - (b.x ?? 0) || (a.y ?? 0) - (b.y ?? 0));
+    const byId = parallel && new Map(steps.map(step => [step.id, step]));
     ordered.forEach((n: any, i: number) => {
       // 不能按 id 对：技能步骤从 n1 起、画布节点从 n0 起，永远错开一位，n1 会撞上第二步。
-      const pair = steps[i];
-      if (!pair) { n.status = "miss"; return; }
+      const pair = parallel ? byId?.get(parallel.order[i]) : steps[i];
+      if (!pair) { n.status = parallel?.running.has(parallel.order[i]) ? "running" : "miss"; return; }
       n.status = pair.status || "ok";
       if (pair.elapsedMs != null) n.ms = pair.elapsedMs;
       if (!n.plugin && pair.plugin) n.plugin = pair.plugin;
@@ -1352,12 +1499,12 @@ export function apply(ctx: Context) {
     const at = ordered[runningIndex];
     if (at && at.status === "miss") at.status = "running";
   }
-  function remember(id: string, value: RunResult) {
+  function remember(id: string, value: RunResult, parallel?: Parameters<typeof paintCanvasStatuses>[3]) {
     if (!value.canvas) {
       const snap = captureCanvas(value.skill);
       if (snap) value.canvas = snap;
     }
-    paintCanvasStatuses(value.canvas, value.steps || [], null);
+    paintCanvasStatuses(value.canvas, value.steps || [], null, parallel);
     traces.delete(id);
     traces.set(id, value);
     persistTrace(id, value);
@@ -1382,7 +1529,6 @@ export function apply(ctx: Context) {
       return items.length ? "现成技能：" + items.join("、") + "。连着几步的事先用它们，比逐个调工具少一轮对话。" : "";
     } catch { return ""; }
   })();
-  const LLM_TOOL = "llm";
 const llmContract = {
   name: LLM_TOOL, plugin: "thinking-space", description: "把上一步的结果交给模型提炼成一段文字。",
   danger: "safe",
@@ -1951,7 +2097,7 @@ const catalogByName = async () => {
     try {
       const store = await readStore();
       const skill = store.skills.find(item => item.id === skillId);
-      if (!skill || skill.steps.length < 3) return null;
+      if (!skill || skill.steps.length < 3 || skill.steps.some(step => step.dependsOn !== undefined)) return null;
       const catalog = await catalogByName();
       const dropped: { id: string; tool: string; why: string }[] = [];
       const keep = skill.steps.filter((step, index) => {
@@ -2448,6 +2594,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           steps: { type: "array", items: { type: "object", required: ["id", "tool", "params", "next"], properties: {
             id: { type: "string" }, tool: { type: "string" }, plugin: { type: "string" }, params: { type: "object" },
             next: { type: ["string", "null"], description: "下一个步骤的 ID，末步填 null。" },
+            dependsOn: { type: "array", items: { type: "string" }, description: "并行技能每一步都须填写依赖的步骤 ID；无依赖填 []。" },
             when: { type: "string", description: "可选条件：<路径>、<路径> empty|notEmpty|exists|missing、<路径> 比较符 值。不满足就跳过这一步，继续下一步。" },
             foreach: { type: "string", description: "可选路径，指向一个数组。这一步对每项跑一次，元素用 ${item}、序号用 ${index}；本步输出是数组。" },
           } } },
@@ -2502,6 +2649,13 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const givenIds = pickParam(skill, rawGiven);
       const missing = missingParams(skill, rawGiven);
       if (missing.length) return blockedW(skill.id, "缺少必填参数：" + missing.join("、"));
+      const mode = parallelMode(skill.steps);
+      const fallback = mode === "fallback" ? "并行结构里有步骤带了 when、foreach、$try、rank 或使用了 LLM 工具，这次按串行跑。" : "";
+      let layers: ParallelStep[][] | undefined;
+      if (mode === "parallel") {
+        try { layers = planParallelSteps(skill); }
+        catch (error) { return blockedW(skill.id, error instanceof Error ? error.message : String(error)); }
+      }
 
       // 预检：所有步骤的工具必须存在、归属一致
       const catalog = await catalogByName();
@@ -2528,13 +2682,14 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       // 运行中就把当前进度写进 traces（覆盖同一个 runId 文件）：
       // 组里能看见跑到哪一步，不用等整条链跑完。画布快照跑完才抓，这里沿用旧的。
       let runningIndex = 0;
+      const parallel = layers && { order: skill.steps.map(step => step.id), running: new Set<string>() };
       const liveSnapshot = () => {
         try {
           const prior = traces.get(runId);
           // 画布深拷贝再重绘：正在跑的那一格标出来，且别改到 prior 里那份。
           // 头一次跑这条技能时 prior 里没有图：现抓一张，否则运行中看不见「正在跑」标在哪。
           const canvas = prior?.canvas ? JSON.parse(JSON.stringify(prior.canvas)) : (captureCanvas(skill.id) || null);
-          if (canvas) paintCanvasStatuses(canvas, steps, runningIndex);
+          if (canvas) paintCanvasStatuses(canvas, steps, parallel ? null : runningIndex, parallel);
           const snap: RunResult = { status: lastStatus, runId, skill: skill.id, steps: [...steps],
             ...(wish ? { wish } : {}), live: true, ...(canvas ? { canvas } : {}) };
           traces.delete(runId);
@@ -2545,6 +2700,12 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       };
       const track = (r: StepResult) => { steps.push(r); liveSnapshot(); return r; };
       liveSnapshot();
+      if (layers && parallel) {
+        lastStatus = await runParallelSteps(layers, givenIds, parallel.running, liveSnapshot, track, step =>
+          ctx.tools.call(step.tool, step.input, {
+            id: runId, permission: callerPermission, origin: { plugin: "thinking-space", action: step.id },
+          } as any), stepTimeout, session.signal);
+      } else
       for (const step of skill.steps) {
         liveSnapshot();
         runningIndex += 1;
@@ -2740,12 +2901,13 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       // 全部步骤都被跳过，等于一步都没干成：不能报 skipped 让人以为没事，抬成 failed
       const allSkipped = steps.length > 0 && steps.every(item => item.status === "skipped");
       if (allSkipped) lastStatus = "failed";
-      await bumpStat(skill.id, lastStatus, steps[steps.length - 1]?.error ?? "", (session as any)?.origin?.action === "web_run" ? "page" : (args?.via === "user" ? "user" : "self"));
+      const lastError = parallel ? steps.find(step => step.status === lastStatus && step.error)?.error : steps[steps.length - 1]?.error;
+      await bumpStat(skill.id, lastStatus, lastError ?? "", (session as any)?.origin?.action === "web_run" ? "page" : (args?.via === "user" ? "user" : "self"));
       const result: RunResult & { staleDefinition?: boolean; definitionRevision?: number } = { status: lastStatus, runId, skill: skill.id, steps, ...(relevance ? { relevance } : {}), ...(wish ? { wish } : {}) };
       if (allSkipped) result.error = "所有步骤都没跑成，这条技能什么都没做。第一步：" + (steps[0]?.error ?? "没有给出原因");
       else if (lastStatus === "empty") result.error = "上游没有产出数据，后续步骤没有启动。";
       else if (lastStatus === "skipped") result.error = "有步骤没跑成，但后面的步骤不依赖它，已继续跑到最后：" + steps.filter(item => item.status === "skipped").map(item => item.id + "（" + (item.error ?? "没有产出") + "）").join("、");
-      else if (lastStatus !== "ok") result.error = steps[steps.length - 1]?.error ?? "执行中断。";
+      else if (lastStatus !== "ok") result.error = lastError ?? "执行中断。";
       try {
         const latest = (await readStore()).skills.find(item => item.id === skill.id);
         const nowRevision = Number(latest?.revision ?? 0);
@@ -2755,7 +2917,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           result.error = [result.error, "这条技能在运行期间被改过（现在 rev " + nowRevision + "，这次跑的是 rev " + startRevision + " 的定义）。"].filter(Boolean).join(" ");
         }
       } catch { /* 读不回来不影响结果 */ }
-      remember(runId, result);
+      if (fallback) result.error = [fallback, result.error].filter(Boolean).join(" ");
+      remember(runId, result, parallel);
       // 只记跑完的：参数没填全就拦下的不记，否则填错一次就再也跑不动了。
       if (taskId) taskRuns.set(taskId, { runId, at: Date.now() });
       if (lastStatus === "ok") {
@@ -2766,13 +2929,13 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           if (cuts.length) plan.note.cut = cuts;
           trimSuggestions.set(skill.id, plan);
           result.trimSuggestion = plan.note;
-          remember(runId, result);
+          remember(runId, result, parallel);
         }
         else if (cuts.length) {
           const latest = (await readStore()).skills.find(item => item.id === skill.id);
           const from = latest?.steps.length ?? 0;
           result.trimmed = { from, to: from, dropped: [], revision: Number(latest?.revision ?? startRevision + 1), cut: cuts };
-          remember(runId, result);
+          remember(runId, result, parallel);
         }
       }
       return result;
@@ -2898,8 +3061,10 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const store = await readStore();
       const skill = store.skills.find(item => item.id === id) as any;
       if (!skill) throw new Error("找不到这条技能。");
+      const dependencySkill = parallelMode(skill.steps) !== "serial";
       const steps: any[] = skill.steps.map((step: any) => ({
         id: step.id, tool: step.tool, plugin: step.plugin, params: JSON.parse(JSON.stringify(step.params ?? {})), next: step.next,
+        ...(dependencySkill ? { when: step.when, foreach: step.foreach, ...(step.dependsOn !== undefined ? { dependsOn: step.dependsOn } : {}) } : {}),
       }));
       const op = (form.get("op") ?? "save").trim();
       const indexOf = (raw: string) => steps.findIndex(step => step.id === raw);
@@ -2942,7 +3107,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       }
       steps.forEach((step, index) => { step.next = index === steps.length - 1 ? null : steps[index + 1].id; });
       const declared = new Set<string>((skill.params ?? []).map((param: any) => param.name));
-      const broken = referenceErrors(steps, declared);
+      const mode = parallelMode(steps);
+      const broken = mode === "parallel" ? [] : referenceErrors(steps, declared);
       if (broken.length) throw new Error(broken.join(" "));
       const spec = {
         schemaVersion: 1,
@@ -2953,6 +3119,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         params: skill.params,
         steps,
       };
+      if (mode === "parallel") planParallelSteps(spec);
       const result: any = await save(id, spec);
       if (result?.status !== "ok") throw new Error(result?.error ?? "保存失败。");
       go("&saved=1");
@@ -3212,7 +3379,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     const edges: { from: string; to: string; kind: "trigger" | "seq" }[] = [];
     if (steps.length) edges.push({ from: "wish", to: steps[0].id, kind: "trigger" });
     for (let i = 1; i < steps.length; i += 1) edges.push({ from: steps[i - 1].id, to: steps[i].id, kind: "seq" });
-    const totalMs = steps.reduce((sum, step) => sum + (Number.isFinite(step.elapsedMs) ? step.elapsedMs : 0), 0);
+    const totalMs = steps.some(step => step.endedAt !== undefined)
+      ? Math.max(0, ...steps.map(step => step.endedAt ?? 0))
+      : steps.reduce((sum, step) => sum + (Number.isFinite(step.elapsedMs) ? step.elapsedMs : 0), 0);
     return {
       groupId: t.runId,
       title: t.skill,
@@ -3227,7 +3396,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         id: step.id,
         tool: step.tool,
         plugin: step.plugin,
-        status: step.status === "skipped" && step.error ? ("failed" as RunStatus) : step.status,
+        status: step.status === "skipped" && step.error && step.endedAt === undefined ? ("failed" as RunStatus) : step.status,
         ms: step.elapsedMs,
         error: step.error,
         detail: { input: step.input ?? null, output: step.output ?? null },
@@ -3241,7 +3410,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       totals: {
         ms: totalMs,
         steps: steps.length,
-        failed: steps.filter(step => step.status === "failed" || (step.status === "skipped" && step.error)).length,
+        failed: steps.filter(step => step.status === "failed" || (step.status === "skipped" && step.error && step.endedAt === undefined)).length,
       },
     };
   }
