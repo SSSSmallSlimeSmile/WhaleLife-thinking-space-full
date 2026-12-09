@@ -716,6 +716,9 @@ function smellBusinessFailure(output: unknown): string | null {
   return null;
 }
 
+// 「没等到 / 可能还在跑」这类不是确定失败：重放等于又派一遍活，判定上也不能当 failed。
+const UNSURE_RE = /没等到|超时|还在跑|结果未知/;
+
 function dependents(skill: Skill, stepId: string): string[] {
   const index = skill.steps.findIndex(item => item.id === stepId);
   if (index < 0) return [];
@@ -2897,7 +2900,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
               } catch (error) {
                 const m = error instanceof Error ? error.message : String(error);
                 attempts.push({ value: plan[Object.keys(plan).find(k => JSON.stringify(plan[k]) !== JSON.stringify(plans[0]?.[k])) ?? ""] ?? null, status: "failed", elapsedMs: Date.now() - t0, error: m });
-                if (i === plans.length - 1) throw error;
+                if (UNSURE_RE.test(m) || i === plans.length - 1) throw error;
                 continue;
               }
               const peek = raw && record(raw) && Object.hasOwn(raw, "result") ? (raw as any).result : raw;
@@ -2906,7 +2909,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
               if (bad) {
                 const m = typeof bad === "string" ? bad : [bad?.code, bad?.message].filter(Boolean).join("：") || "业务错误";
                 attempts.push({ value: shown, status: "failed", elapsedMs, error: m });
-                if (i === plans.length - 1) break;
+                // 结果未知就不该再试下一个候选：前一次可能已经把活派出去了，再派一遍等于重复执行。
+                if (UNSURE_RE.test(m) || i === plans.length - 1) break;
                 continue;
               }
               hitIndex = i;
@@ -2923,11 +2927,14 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
               const message = typeof smelled === "string" ? smelled
                 : [smelled?.code, smelled?.message].filter(Boolean).join("：") || "工具返回了业务错误。";
               // 「没等到」不是确定失败：对面可能还在跑，重放等于又派一遍活。记 uncertain，别记 failed。
-              const unsure: RunStatus = /没等到|超时|还在跑|结果未知/.test(message) ? "uncertain" : "failed";
+              const unsure: RunStatus = UNSURE_RE.test(message) ? "uncertain" : "failed";
               if (!dependents(skill, step.id).length) {
-                track({ id: tag, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs, input, output: null,
+                // 没有下游时这一步本来记成「跳过」——但「结果未知」不能这么记：
+                // 对面可能真干完了，说成跳过会让人以为没事，也不会提示去看一眼。
+                const alone: RunStatus = unsure === "uncertain" ? "uncertain" : "skipped";
+                track({ id: tag, tool: step.tool, plugin: step.plugin, status: alone, elapsedMs, input, output: null,
                   error: message, ...(attempts.length ? { attempts } : {}) });
-                lastStatus = "skipped";
+                lastStatus = alone;
                 continue;
               }
               track({ id: tag, tool: step.tool, plugin: step.plugin, status: unsure, elapsedMs, input, output: null, error: message, ...(attempts.length ? { attempts } : {}) });
