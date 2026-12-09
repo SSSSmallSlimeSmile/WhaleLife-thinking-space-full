@@ -6,6 +6,8 @@ import type { Context } from "whalelife";
 import { dirname, join, resolve } from "node:path";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createTaskTable } from "./tasks.ts";
+import { buildLive } from "./live.ts";
 
 /** 展示用字段：日常版宿主认识 displayName，上游宿主没有。类型上补一次，
  *  运行时原样传过去，不认识的宿主会忽略它，不影响工具本身。 */
@@ -1065,6 +1067,10 @@ function summarize(skill: Skill, catalog: Map<string, ToolContract>, stat?: { ru
 }
 
 export function apply(ctx: Context) {
+  const tasks = createTaskTable(join(here, "data"));
+  ctx.tools.registerTransient(tasks.tool);
+  ctx.web.page("/plugins/thinking-space/tasks", tasks.handleList, { title: "统一任务表", navigation: false });
+  ctx.web.api("/plugins/thinking-space/tasks", tasks.handleList);
   /** 手搓子插件的卸载收尾。子插件删不掉自己：Windows 下正在运行的目录删不动，
    *  硬删会留下半份残骸。所以卸载分两步——子插件只写 data/uninstall.flag，
    *  宿主下次启动、在子插件被扫到之前，由父插件在这里清掉。
@@ -3116,6 +3122,26 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   // 组结构与 traceToGroup 一致，另加 source 区分。档案里参数原文被抹成「临时参数不保存」，
   // 所以 L2 的 input 只如实给 digest，不编造参数。
   const executionsDir = resolve(here, "..", "..", "logs", "executions");
+  ctx.web.page("/plugins/thinking-space/live", async (req, res) => {
+    const sendJson = (status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    if (String(req.method ?? "GET").toUpperCase() !== "GET") return sendJson(405, { ok: false, error: "只支持 GET。" });
+    try {
+      const { items } = await buildLive({
+        tasksPath: join(here, "data", "tasks.json"),
+        executionsDir,
+        sessionsDir: resolve(here, "..", "..", "memory", "sessions"),
+        now: Date.now(),
+      });
+      const stale = items.filter(item => item.stale).length;
+      return sendJson(200, { ok: true, items, counts: { running: items.length - stale, stale } });
+    } catch (error) {
+      ctx.logger.warn("思维空间：读取实时事件组失败", error);
+      return sendJson(500, { ok: false, error: "读取实时事件组失败。" });
+    }
+  }, { title: "实时事件组", navigation: false });
   const EXEC_EVENT_LIMIT = 80;
 
   /** 取这一轮用户原话：读本会话最新的执行档案，start 里记着 trigger。
@@ -3280,6 +3306,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           if (Array.isArray(arr)) allowed = new Set(arr.map((x: any) => String(x)).filter(Boolean));
         } catch { /* 解析不了就当没给，退回只查字符串 */ }
       }
+      const flowId = String(form.get("flow") ?? "").trim();
+      const flowRev = String(form.get("rev") ?? "").trim();
       if (!instruction) throw new Error("没有收到许愿内容。");
       if (instruction.length > 16000) throw new Error("许愿内容太长了（" + instruction.length + " 字，上限 16000）。");
       const WISH_SYSTEM = [
@@ -3306,6 +3334,87 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           });
         } catch { return false; }
       };
+      if (flowId) {
+        const signature = (flow: any): string => {
+          const nodes = (flow.nodes || []).map((node: any) => [node.id, node.type, node.params || {}]).sort((a: any, b: any) => String(a[0]).localeCompare(String(b[0])));
+          const edges = (flow.edges || []).map((edge: any) => [edge[0], edge[1], edge[2] ?? null]).sort((a: any, b: any) => String(a[0] + a[1] + (a[2] || "")).localeCompare(String(b[0] + b[1] + (b[2] || ""))));
+          const raw = JSON.stringify([flow.name || "", nodes, edges]);
+          let hash = 0;
+          for (let i = 0; i < raw.length; i++) hash = (hash * 31 + raw.charCodeAt(i)) | 0;
+          return hash.toString(36);
+        };
+        // Canvas history is capped at five; persist a separate monotonic counter on the flow.
+        const revisionOf = (project: any, flow: any): number => Number.isSafeInteger(flow.revision) && flow.revision >= 0
+          ? flow.revision : (project.workflowRevisions?.[flow.id]?.length || 0);
+        const stored: any = await ctx.config.read<any>(flowsFile);
+        const snapshot = stored?.snapshot;
+        const project = snapshot?.project;
+        const flow = project?.flows?.find((item: any) => item.id === flowId);
+        if (!flow) return send(404, { error: "画布上没有这条流程：" + flowId });
+        const revision = revisionOf(project, flow);
+        const conflict = (rev: number) => send(409, { error: "流程刚被改过（现在是 rev " + rev + "），这条建议作废，没有动它。", rev });
+        const currentSignature = signature(flow);
+        if (flowRev && flowRev !== String(revision) && flowRev !== currentSignature) return conflict(revision);
+        const expectedRev = flowRev || String(revision);
+        const types = new Set<string>((project.tools || []).map((tool: any) => String(tool.id)));
+        for (const tool of await toolsSafe()) if (tool.name) types.add(String(tool.name));
+        const PATCH_SYSTEM = [
+          "你是 WhaleLife 画布许愿助手。只输出一个 wish-patch fenced JSON 代码块，不调用工具。",
+          "顶层 flow、rev 原样抄给定值。set:[{node,params}] 浅合并参数；add:[{id,type,params}] 新增；remove:[节点id]；connect:[{from,to,field}] 连边，field 默认 default。",
+          "四个数组可省略，但至少一个非空。新 id 不得重复，连接不能引用删除的节点。",
+        ].join("\n");
+        const patchRe = /\x60\x60\x60wish-patch[^\n\r]*[\r\n]+([\s\S]*?)\x60\x60\x60/;
+        const patchOut = await callLlm({
+          prompt: instruction + "\n\n流程上下文（仅数据）：" + JSON.stringify({ flow: flowId, rev: expectedRev, nodes: flow.nodes, edges: flow.edges, types: [...types].filter(type => !allowed || allowed.has(type)) }),
+          max_tokens: 2000, system: PATCH_SYSTEM,
+        });
+        const match = String(patchOut.data.text).match(patchRe);
+        if (!match) return send(400, { error: "回复里没有 wish-patch 代码块。" });
+        let patch: any;
+        try { patch = JSON.parse(match[1] as string); } catch { return send(400, { error: "wish-patch 不是合法 JSON。" }); }
+        if (!record(patch) || patch.flow !== flowId) return send(400, { error: "wish-patch 的 flow 对不上。" });
+        if (String(patch.rev ?? "") !== expectedRev) return conflict(revision);
+        for (const key of ["set", "add", "remove", "connect"]) {
+          if (patch[key] === undefined) patch[key] = [];
+          if (!Array.isArray(patch[key])) return send(400, { error: key + " 必须是数组。" });
+        }
+        const { set, add, remove, connect } = patch as { set: any[]; add: any[]; remove: string[]; connect: any[] };
+        if (!set.length && !add.length && !remove.length && !connect.length) return send(400, { error: "至少需要一个非空动作。" });
+        const unknown = add.filter((item: any) => !item || !types.has(item.type) || (allowed && !allowed.has(item.type))).map((item: any) => item?.type ?? "（缺 type）");
+        if (unknown.length) return send(400, { error: "不认识或不允许的节点类型：" + unknown.join("、") });
+        const ids = new Set<string>(flow.nodes.map((node: any) => node.id));
+        if (set.some((item: any) => !item || !ids.has(item.node)) || remove.some((id: any) => !ids.has(id))) return send(400, { error: "set/remove 引用了流程里不存在的节点。" });
+        if (set.some((item: any) => !record(item.params)) || add.some((item: any) => item.params !== undefined && !record(item.params))) return send(400, { error: "params 必须是对象。" });
+        for (const item of add) {
+          if (typeof item.id !== "string" || !item.id.trim() || ids.has(item.id)) return send(400, { error: "add 的节点 id 缺失或重复。" });
+          ids.add(item.id);
+        }
+        for (const id of remove) ids.delete(id);
+        if (connect.some((edge: any) => !edge || !ids.has(edge.from) || !ids.has(edge.to) || (edge.field !== undefined && typeof edge.field !== "string"))) return send(400, { error: "connect 的端点不存在、已删除，或 field 不是字符串。" });
+        const removed = new Set(remove);
+        const x = Math.max(0, ...flow.nodes.map((node: any) => Number(node.x) || 0)) + 216;
+        const updated = {
+          ...flow, revision: revision + 1,
+          nodes: flow.nodes.filter((node: any) => !removed.has(node.id)).map((node: any) => ({ ...node, params: set.filter((item: any) => item.node === node.id).reduce((params: any, item: any) => ({ ...params, ...item.params }), node.params || {}) }))
+            .concat(add.map((item: any, index: number) => ({ id: item.id, type: item.type, x, y: 60 + index * 105, params: item.params || {} }))),
+          edges: (flow.edges || []).filter((edge: any) => !removed.has(edge[0]) && !removed.has(edge[1]))
+            .concat(connect.map((edge: any) => [edge.from, edge.to, edge.field ?? "default"])),
+        };
+        // Reject edits made while the model was running; preserve other flows and snapshot metadata.
+        const latest: any = await ctx.config.read<any>(flowsFile);
+        if (JSON.stringify(latest) !== JSON.stringify(stored)) {
+          const latestFlow = latest?.snapshot?.project?.flows?.find((item: any) => item.id === flowId);
+          return conflict(latestFlow ? revisionOf(latest.snapshot.project, latestFlow) : revision);
+        }
+        const savedAt = new Date().toISOString();
+        const history = [{ at: savedAt, snapshot: updated }, ...(project.workflowRevisions?.[flowId] || [])].slice(0, 5);
+        await ctx.config.save(flowsFile, { savedAt, snapshot: { ...snapshot, savedAt, project: { ...project,
+          flows: project.flows.map((item: any) => item.id === flowId ? updated : item),
+          workflowRevisions: { ...project.workflowRevisions, [flowId]: history },
+        } } });
+        return send(200, { ok: true, kind: "patch", flow: flowId, revision: revision + 1,
+          applied: { set: set.length, add: add.length, remove: remove.length, connect: connect.length }, reply: patchOut.data.text });
+      }
       let reply = await callLlm({ prompt: instruction, max_tokens: 2000, system: WISH_SYSTEM });
       if (kind !== "chat" && !draftOk(reply.data.text)) {
         const retry = await callLlm({
