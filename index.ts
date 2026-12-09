@@ -1335,10 +1335,11 @@ export function apply(ctx: Context) {
     if (!canvas || !Array.isArray(canvas.nodes)) return;
     const ordered = [...canvas.nodes].sort((a: any, b: any) => (a.x ?? 0) - (b.x ?? 0) || (a.y ?? 0) - (b.y ?? 0));
     ordered.forEach((n: any, i: number) => {
-      const byId = steps.find(s => s.id === n.id);
-      const pair = byId || steps[i];
+      // 不能按 id 对：技能步骤从 n1 起、画布节点从 n0 起，永远错开一位，n1 会撞上第二步。
+      const pair = steps[i];
       if (!pair) { n.status = "miss"; return; }
       n.status = pair.status || "ok";
+      if (pair.elapsedMs != null) n.ms = pair.elapsedMs;
       if (!n.plugin && pair.plugin) n.plugin = pair.plugin;
     });
     if (runningIndex == null) return;

@@ -421,6 +421,10 @@ button.market-entry{background:transparent}
 .rg-cv-node .rg-cv-name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rg-cv-node .rg-cv-plug{font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rg-cv-node .rg-cv-mark{position:absolute;top:6px;right:7px;font-size:11px;font-weight:700;line-height:1}
+.rg-cv-node .rg-cv-ms{position:absolute;right:7px;bottom:4px;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;letter-spacing:.2px}
+.rg-cv-node .rg-cv-bar{position:absolute;left:0;bottom:0;height:2px;border-radius:0 2px 2px 0;background:var(--rg-ok);opacity:.5}
+.rg-cv-node.failed .rg-cv-bar{background:var(--rg-failed)}
+.rg-cv-node.skipped .rg-cv-bar,.rg-cv-node.miss .rg-cv-bar{background:var(--rg-skipped);opacity:.3}
 .rg-cv-node.ok .rg-cv-mark{color:var(--rg-ok)}
 .rg-cv-node.failed .rg-cv-mark{color:var(--rg-failed)}
 .rg-cv-node.uncertain .rg-cv-mark{color:var(--rg-uncertain)}
@@ -2718,6 +2722,7 @@ function rgCanvas(g) {
       }
     }
   }
+  const maxMs = Math.max(0, ...nodes.map(n => Number(n.ms) || 0));
   const nodeHtml = nodes.map(n => {
     // 后端记快照时已经按顺序把这次的实际状态写到节点上了；老快照没有就回落到按 id 对事件。
     const ev = byId[n.id];
@@ -2730,6 +2735,10 @@ function rgCanvas(g) {
       '<span class="rg-cv-mark">' + mark + '</span>' +
       '<div class="rg-cv-name" title="' + safe(n.name) + '">' + safe(n.name) + '</div>' +
       (n.plugin ? '<div class="rg-cv-plug">' + safe(n.plugin) + '</div>' : '') +
+      (n.ms != null && Number(n.ms) >= 0 && (n.status || st) !== 'miss' && (n.status || st) !== 'skipped'
+        ? '<span class="rg-cv-ms">' + rgFmt(Number(n.ms)) + '</span>' +
+          '<i class="rg-cv-bar" style="width:' + (maxMs > 0 ? Math.max(4, Math.round(Number(n.ms) / maxMs * 100)) : 4) + '%"></i>'
+        : '') +
       '</div>';
   }).join('');
 
