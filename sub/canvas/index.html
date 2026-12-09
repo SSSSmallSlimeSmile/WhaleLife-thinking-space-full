@@ -377,7 +377,11 @@ button.market-entry{background:transparent}
 .rg-dot.blocked,.rg-dot.empty{background:transparent;border:2px solid var(--rg-blocked);box-sizing:border-box}
 .rg-wish{margin:10px 0 4px;padding:8px 10px;border-radius:8px;background:var(--rg-track);color:var(--muted);font-size:12px}
 .rg-wish b{color:var(--ink);font-weight:600}
-  .rg-why{margin:0 0 4px;padding:6px 10px;border-radius:8px;font-size:12px;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--rg-failed);background:color-mix(in srgb,var(--rg-failed) 8%,transparent);border:1px solid color-mix(in srgb,var(--rg-failed) 26%,transparent)}
+.rg-why{margin:0 0 4px;padding:6px 10px;border-radius:8px;font-size:12px;line-height:1.5;color:var(--rg-failed);background:color-mix(in srgb,var(--rg-failed) 8%,transparent);border:1px solid color-mix(in srgb,var(--rg-failed) 26%,transparent);display:flex;gap:8px;align-items:flex-start}
+.rg-why .txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rg-why.open .txt{white-space:pre-wrap;word-break:break-word}
+.rg-why button{flex:none;border:0;background:transparent;color:inherit;font:inherit;font-size:11px;opacity:.75;cursor:pointer;padding:0 2px;text-decoration:underline;text-underline-offset:2px}
+.rg-why button:hover{opacity:1}
 .rg-chain{display:flex;overflow-x:auto;padding:10px 2px 4px}
 .rg-ev{flex:none;width:196px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer}
 .rg-ev:hover{border-color:var(--muted)}
@@ -2630,7 +2634,7 @@ function changeTab(id){
   active=id;recordRecentFlow(id);persist();render();
 }
 /* ---- 运行记录：L1 事件组（许愿 → 事件 → 工具流）---- */
-const rgState = { groups: [], open: {}, sel: {}, selNode: {}, cvOpen: {}, defs: {}, defErr: {}, defLoading: {}, dirty: {}, at: '', meta: '还没拉', loading: false, error: '' };
+const rgState = { groups: [], open: {}, why: {}, sel: {}, selNode: {}, cvOpen: {}, defs: {}, defErr: {}, defLoading: {}, dirty: {}, at: '', meta: '还没拉', loading: false, error: '' };
 function rgFmt(ms) {
   if (!Number.isFinite(ms)) return '—';
   return ms < 1000 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(1) + 's';
@@ -2789,7 +2793,13 @@ function rgBody() {
     html += '<div class="rg-wish">许愿：<b>' + safe((g.wish && g.wish.text) || '') + '</b></div>';
     // 被拦下的组（缺前置、缺参数、没确认副作用）没有事件，原因只在 g.error 里。
     // 放在许愿下面一行——组卡一展开就知道为什么这次没跑。
-    if (g.error) html += '<div class="rg-why" title="' + safe(g.error) + '">' + safe(g.error) + '</div>';
+    if (g.error) {
+      // 折叠时一行截断；点「展开」看全文（failed 的原因常常是一整句「第一步：…」）。
+      const whyOpen = !!rgState.why[g.groupId];
+      html += '<div class="rg-why' + (whyOpen ? ' open' : '') + '"' + (whyOpen ? '' : ' title="' + safe(g.error) + '"') + '>' +
+        '<span class="txt">' + safe(g.error) + '</span>' +
+        '<button type="button" data-rg-why="' + safe(g.groupId) + '">' + (whyOpen ? '收起' : '展开') + '</button></div>';
+    }
     html += rgCanvas(g);
     if (open) {
       html += '<div class="rg-chain">';
@@ -2809,6 +2819,7 @@ function rgBody() {
         const ev = (g.events || []).filter(x => x.id === sid)[0];
         if (ev) {
           const editSkill = g.source === 'skill' && g.wish && g.wish.skill;
+          // 错误排在最上面：失败时先看为什么，再看吃了什么回了什么。
           const errHtml = ev.error ? '<h4>错误</h4><div class="rg-kv"><span class="k">错误</span>' +
               '<span class="v" style="color:var(--rg-failed)">' + safe(ev.error) + '</span></div>' : '';
           if (editSkill) {
@@ -2822,15 +2833,16 @@ function rgBody() {
             const pretty = JSON.stringify(src, null, 2);
             if (!ready && !defErr) rgFetchDef(defKey, editSkill, ev.id);
             const msg = ready ? '' : (defErr ? '取不到技能定义，不能写回' : '读定义中…');
-            html += '<div class="rg-detail"><h4>入参 ' + safe(ev.id) + ' · 技能定义</h4>' +
+            html += '<div class="rg-detail">' + errHtml + '<h4>入参 ' + safe(ev.id) + ' · 技能定义</h4>' +
               '<textarea class="rg-edit" spellcheck="false" data-rg-edit data-skill="' + safe(editSkill) + '" data-step="' + safe(ev.id) + '"' + (ready ? '' : ' disabled') + '>' + safe(pretty) + '</textarea>' +
               '<div class="rg-edit-row"><button type="button" class="rg-save" data-rg-save' + (ready ? '' : ' disabled') + '>保存到技能</button>' +
               '<span class="rg-edit-msg' + (defErr ? ' bad' : '') + '" data-rg-msg>' + safe(msg) + '</span></div>' +
-              '<h4>回执</h4>' + rgKv(ev.detail && ev.detail.output) + errHtml +
+              '<h4>回执</h4>' + rgKv(ev.detail && ev.detail.output) +
               '</div>';
           } else {
-            html += '<div class="rg-detail"><h4>入参 ' + safe(ev.id) + '</h4>' + rgKv(ev.detail && ev.detail.input) +
-              '<h4>回执</h4>' + rgKv(ev.detail && ev.detail.output) + errHtml +
+            html += '<div class="rg-detail">' + errHtml +
+              '<h4>入参 ' + safe(ev.id) + '</h4>' + rgKv(ev.detail && ev.detail.input) +
+              '<h4>回执</h4>' + rgKv(ev.detail && ev.detail.output) +
               '</div>';
           }
         } else {
@@ -2885,7 +2897,25 @@ function repaintRunGroups() {
   if (root) root.innerHTML = rgBody();
   const meta = main.querySelector('.rg-meta');
   if (meta) meta.textContent = rgState.meta;
+  rgSyncWhyButtons();
   window.scrollTo(0, y);
+}
+// 原因条一行放得下时不该挂一个「展开」按钮——那是噪音。
+// 渲染完量一次，真溢出了才留按钮和悬停全文。
+function rgSyncWhyButtons() {
+  document.querySelectorAll('.rg-why').forEach(w => {
+    if (w.classList.contains('open')) return;
+    const txt = w.querySelector('.txt');
+    const btn = w.querySelector('button');
+    if (!txt || !btn) return;
+    if (txt.scrollWidth <= txt.clientWidth + 1) {
+      btn.style.display = 'none';
+      w.removeAttribute('title');
+    } else {
+      btn.style.display = '';
+      w.setAttribute('title', txt.textContent);
+    }
+  });
 }
 function loadRunGroups() {
   if (rgState.loading) return;
@@ -2908,7 +2938,15 @@ function renderRunGroups() {
     '<button type="button" data-rg-refresh>刷新</button>' +
     '<span class="rg-sub">展开一组看每次工具调用；点一次调用看它吃了什么、回了什么。</span></div>' +
     '<div class="rg-root">' + rgBody() + '</div></section>';
+  rgSyncWhyButtons();
   main.querySelector('.rg-wrap').addEventListener('click', e => {
+    const whyBtn = e.target.closest('[data-rg-why]');
+    if (whyBtn) {
+      const gid = whyBtn.getAttribute('data-rg-why');
+      rgState.why[gid] = !rgState.why[gid];
+      repaintRunGroups();
+      return;
+    }
     const saveBtn = e.target.closest('[data-rg-save]');
     if (saveBtn) {
       const box = saveBtn.closest('.rg-detail');
