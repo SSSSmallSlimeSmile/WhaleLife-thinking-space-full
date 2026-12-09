@@ -2740,7 +2740,10 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         return blockedW(skill.id, "这条技能含副作用步骤（写入、执行、发送或发声），需要 confirmSideEffects:true 才会跑。",
           skill.steps.map(step => ({ id: step.id, tool: step.tool, plugin: step.plugin, status: "blocked" as RunStatus, elapsedMs: 0, input: null, output: null })));
 
-      const callerPermission = String((session as any)?.permission ?? "ask");
+      // 用户已经为这条链的副作用点过一次确认（confirmSideEffects:true），这一步就算数。
+      // 否则每一步还要各自征询，而页面点「继续」、自唤醒这类非交互上下文没有审批流，
+      // 事件节点（ask 档）会一律栽在「需要审批」上。
+      const callerPermission = args?.confirmSideEffects === true ? "full" : String((session as any)?.permission ?? "ask");
       const stepTimeout = (await readSettings()).stepTimeoutSeconds;
       let lastStatus: RunStatus = "ok";
       // 运行中就把当前进度写进 traces（覆盖同一个 runId 文件）：
