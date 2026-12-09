@@ -175,6 +175,13 @@ dialog:has(.inventory-source,.node-dialog-page){max-width:min(760px,92vw)}
 .wish-raw summary{cursor:pointer;font-size:12px;opacity:.7}
 .wish-raw pre{margin:4px 0 0;max-height:160px;overflow:auto;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-all}
 .wish-draft-actions{display:flex;gap:8px}
+.wish-preview{margin:8px 0;overflow-x:auto;overflow-y:hidden}
+.wish-preview svg{display:block}
+.wish-preview .pv-node{fill:var(--panel,#fff);stroke:var(--line);stroke-width:1}
+.wish-preview .pv-node-t{font-size:11px;fill:currentColor}
+.wish-preview .pv-link{stroke:currentColor;stroke-width:1;fill:none;opacity:.45}
+.wish-preview .pv-arrow{fill:currentColor;opacity:.45}
+.wish-preview .pv-label{font-size:10px;fill:currentColor;opacity:.65}
 .side.wish-dock{width:390px;max-width:45vw;display:flex;flex-direction:column}
 .wish-dock-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .wish-dock-tabs [aria-pressed="true"]{color:var(--accent);border-color:var(--accent)}
@@ -470,7 +477,7 @@ button.market-entry{background:transparent}
   <p class="muted" id="wish-status"></p>
   <p id="wish-connection" class="muted">连接真实的__PERSONA__时，请启动本地桥接后，打开 <a href="http://127.0.0.1:9281/" target="_blank" rel="noopener">WhaleLife 连接版</a>。</p>
   <div id="wish-messages" class="wish-messages" role="log" aria-label="许愿聊天记录"></div>
-  <div class="wish-draft" id="wish-draft" hidden><strong>待加入工作台</strong><p><span></span></p><ol></ol><details class="wish-raw"><summary>看原始草稿</summary><pre></pre></details><div class="wish-draft-actions"><button type="button" id="wish-apply">确认加入</button><button type="button" id="wish-discard">不要</button></div></div>
+  <div class="wish-draft" id="wish-draft" hidden><strong>待加入工作台</strong><p><span></span></p><ol></ol><div class="wish-preview" id="wish-preview" hidden></div><details class="wish-raw"><summary>看原始草稿</summary><pre></pre></details><div class="wish-draft-actions"><button type="button" id="wish-apply">确认加入</button><button type="button" id="wish-discard">不要</button></div></div>
   <form id="wish-form">
     <div class="wish-controls"><label class="wish-kind"><span class="sr-only">许愿类型</span><select id="wish-kind" aria-label="许愿类型"></select></label><button type="button" id="wish-attach">带入选中节点</button><span id="wish-context" class="muted" hidden></span></div>
     <label id="wish-password-row" hidden>WhaleLife 控制台密码<input id="wish-password" type="password" autocomplete="current-password"></label>
@@ -2686,7 +2693,7 @@ function rgCanvas(g) {
   const hour = (() => { const d = new Date(cv.at); return isNaN(d) ? '' : ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); })();
   let out = '<div class="rg-canvas' + (open ? ' open' : '') + '" data-rg-cv="' + safe(g.groupId) + '">' +
     '<div class="rg-canvas-head"><span class="rg-cv-title">当时的画布 · ' + nodes.length + ' 个节点' + (hour ? ' · ' + hour : '') + '</span>' +
-    '<button type="button" class="rg-cv-toggle" data-rg-cv-toggle="1">' + (open ? '收起' : '展开') + '</button></div>';
+    '<button type="button" class="rg-cv-toggle" data-rg-cv-toggle="1">' + (open ? '收起画布' : '展开画布') + '</button></div>';
   if (!open) return out + '</div>';
   if (!nodes.length) return out + '<div class="rg-cv-body"><div class="rg-cv-none">这张图上没有节点。</div></div></div>';
 
@@ -2805,7 +2812,7 @@ function rgBody() {
       const whyOpen = !!rgState.why[g.groupId];
       html += '<div class="rg-why' + (whyOpen ? ' open' : '') + '"' + (whyOpen ? '' : ' title="' + safe(g.error) + '"') + '>' +
         '<span class="txt">' + safe(g.error) + '</span>' +
-        '<button type="button" data-rg-why="' + safe(g.groupId) + '">' + (whyOpen ? '收起' : '展开') + '</button></div>';
+        '<button type="button" data-rg-why="' + safe(g.groupId) + '">' + (whyOpen ? '收起' : '看全文') + '</button></div>';
     }
     html += rgCanvas(g);
     if (open) {
@@ -4856,6 +4863,31 @@ function richText(raw){
     : mdBlock(richLinkify(chunk))).join('');
   return html.replace(/\u0001(\d+)\u0001/g,(_,i)=>cards[Number(i)]||'');
 }
+function drawWishPreview(host,draft){
+  if(!host)return;
+  const steps=draft&&Array.isArray(draft.steps)?draft.steps:[];
+  if(!steps.length){host.hidden=true;host.innerHTML='';return}
+  host.hidden=false;
+  const PADX=8,PADY=8,LBL=12,NODEH=30,GAP=44,NODEW=132;
+  const y=PADY+LBL,sy=y+NODEH+PADY;
+  const total=PADX*2+steps.length*NODEW+(steps.length-1)*GAP;
+  let out='';
+  steps.forEach((step,i)=>{
+    const x=PADX+i*(NODEW+GAP);
+    const full=getTool(step.type).name;
+    const name=full.length>13?full.slice(0,12)+'…':full;
+    if(step.link&&i>0){
+      const x0=x-GAP,x1=x,ym=y+NODEH/2;
+      out+='<path class="pv-link" d="M'+x0+' '+ym+' H'+(x1-5)+'"/>';
+      out+='<path class="pv-arrow" d="M'+x1+' '+ym+' l-6 -4 v8 z"/>';
+      const label=step.link==='default'?'接上一步':step.link;
+      out+='<text class="pv-label" x="'+(x0+3)+'" y="'+(ym-5)+'">'+safe(String(label))+'</text>';
+    }
+    out+='<rect class="pv-node" x="'+x+'" y="'+y+'" width="'+NODEW+'" height="'+NODEH+'" rx="7"/>';
+    out+='<text class="pv-node-t" x="'+(x+10)+'" y="'+(y+19)+'">'+safe(name)+'</text>';
+  });
+  host.innerHTML='<svg width="'+total+'" height="'+sy+'" viewBox="0 0 '+total+' '+sy+'" role="img" aria-label="草稿预览">'+out+'</svg>';
+}
 function drawWish(){saveWishLog();
   const transcript=wishPanel.querySelector('#wish-messages');
   const oldScroll=transcript.scrollTop;
@@ -4879,6 +4911,7 @@ function drawWish(){saveWishLog();
       return '<li>'+safe(getTool(step.type).name)+from+'</li>';
     }).join('')||
       [wishDraft.input?'输入：'+wishDraft.input:'',wishDraft.output?'输出：'+wishDraft.output:''].filter(Boolean).map(label=>'<li>'+safe(label)+'</li>').join('');
+    drawWishPreview(actions.querySelector('#wish-preview'),wishDraft);
     actions.querySelector('.wish-raw pre').textContent=JSON.stringify(wishDraft,null,2);
   }
 }
