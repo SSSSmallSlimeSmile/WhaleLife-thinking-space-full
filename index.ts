@@ -2141,7 +2141,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           note: "任务 " + taskId + " 已经跑过，返回当时的结果，没有重新执行。" } as any;
       }
       const runId = "run_" + Date.now().toString(36) + "_" + (++runSeq);
-      const wish = String((args as any)?.wish ?? "").trim().slice(0, 200);
+      // 没手填就取这一轮的原话：技能组的「许愿」该是用户说的，不是我转述的。
+      const wish = String((args as any)?.wish ?? "").trim().slice(0, 200)
+        || latestTurnTrigger(String((session as any)?.id ?? ""));
       const blockedW = (skillId: string, error: string, steps: StepResult[] = []) => withWish(blocked(runId, skillId, error, steps), wish);
       const settings = await readSettings();
       if (!settings.allowUse) return blockedW(args?.id ?? "", "设置里关掉了「允许使用整理好的技能」。");
@@ -2883,6 +2885,33 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   // 所以 L2 的 input 只如实给 digest，不编造参数。
   const executionsDir = resolve(here, "..", "..", "logs", "executions");
   const EXEC_EVENT_LIMIT = 80;
+
+  /** 取这一轮用户原话：读本会话最新的执行档案，start 里记着 trigger。
+   *  只认最近 10 分钟内的档案，免得把上一轮的旧话当这一轮的许愿。 */
+  function latestTurnTrigger(sessionId: string): string {
+    if (!sessionId || !/^[A-Za-z0-9_.-]+$/.test(sessionId)) return "";
+    const dir = join(executionsDir, sessionId);
+    try {
+      if (!existsSync(dir)) return "";
+      let best: { file: string; at: number } | null = null;
+      for (const name of readdirSync(dir)) {
+        if (!name.endsWith(".jsonl")) continue;
+        const file = join(dir, name);
+        let st: any;
+        try { st = statSync(file); } catch { continue; }
+        if (!best || st.mtimeMs > best.at) best = { file, at: st.mtimeMs };
+      }
+      if (!best || Date.now() - best.at > 10 * 60_000) return "";
+      let trigger = "";
+      for (const line of readFileSync(best.file, "utf8").split(/\r?\n/)) {
+        if (!line) continue;
+        let row: any;
+        try { row = JSON.parse(line); } catch { continue; }
+        if (row?.kind === "start") trigger = String(row?.data?.trigger ?? "");
+      }
+      return trigger.replace(/\s+/g, " ").trim().slice(0, 200);
+    } catch { return ""; }
+  }
 
   function executionToGroup(file: string, id: string) {
     let start: any = null;
