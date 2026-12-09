@@ -2620,6 +2620,30 @@ function skillToFlow(skill){
     return v;
   };
   const missing=[];
+  const index=new Map(steps.map((step,k)=>[step&&step.id,k]));
+  // 依赖：参数里引用谁（${s1.x}）就依赖谁；next 是先后，后者依赖前者
+  const deps=steps.map(()=>new Set());
+  const refFields=steps.map(()=>[]);
+  steps.forEach((step,k)=>{
+    const params=step&&step.params||{};
+    for(const [field,value] of Object.entries(params)){
+      if(typeof value!=='string')continue;
+      for(const hit of value.matchAll(/\$\{([^}.\s]+)[.}]/g)){
+        const key=String(hit[1]);
+        const j=index.get(key);
+        if(j!=null&&j<k){deps[k].add(j);refFields[k].push([j,field]);}
+      }
+    }
+    if(step&&step.next!=null&&index.has(step.next))deps[index.get(step.next)].add(k);
+  });
+  // 按依赖分列：谁喂谁就往后一列，不再按序号锯齿排
+  const depth=new Array(steps.length).fill(0);
+  for(let pass=0;pass<steps.length;pass++){
+    let moved=false;
+    steps.forEach((_,k)=>{for(const j of deps[k])if(depth[k]<depth[j]+1){depth[k]=depth[j]+1;moved=true;}});
+    if(!moved)break;
+  }
+  const columnRows=new Map();
   const nodes=steps.map((step,k)=>{
     const type=String(step&&step.tool||'').trim();
     if(type&&!getTool(type)&&!Object.hasOwn(whaleTools,type)&&!importedTools.has(type)&&!tools.some(item=>item.id===type)){
@@ -2627,13 +2651,20 @@ function skillToFlow(skill){
       tools.push({id:type,name:type,plugin:String(step.plugin||'未登记'),category:'工具',placeholder:true,output:'结果'});
       missing.push(type);
     }
-    return {id:'n'+k,type,x:36+k*216,y:92+(k%2)*105,params:remapRefs(step&&step.params||{})};
+    const col=depth[k],row=columnRows.get(col)||0;
+    columnRows.set(col,row+1);
+    return {id:'n'+k,type,x:36+col*252,y:92+row*148,params:remapRefs(step&&step.params||{})};
   });
-  const index=new Map(steps.map((step,k)=>[step&&step.id,k]));
   const edges=[];
   steps.forEach((step,k)=>{
     if(step&&step.next!=null&&index.has(step.next))edges.push(['n'+k,'n'+index.get(step.next),'after']);
   });
+  // 数据引用也画成线：谁的结果被谁吃，落在目标那个输入口上
+  for(let k=0;k<steps.length;k++){
+    for(const [j,field] of refFields[k]){
+      if(!edges.some(edge=>edge[0]==='n'+j&&edge[1]==='n'+k&&edge[2]===field))edges.push(['n'+j,'n'+k,field]);
+    }
+  }
   let refCount=0;
   for(const node of nodes){
     const serialized=JSON.stringify(node.params||{});
@@ -3033,7 +3064,12 @@ function beginCanvasPan(event){
 let wireDrag=null, suppressPortClick=false;
 function wirePath(board,bounds,[from,to,input]){
   const start=board.querySelector(`[data-node="${from}"] .port.out`)?.getBoundingClientRect();
-  const end=board.querySelector(`[data-node="${to}"] .port.in${input?`[data-field="${input}"]`:""}`)?.getBoundingClientRect();
+  let end=board.querySelector(`[data-node="${to}"] .port.in${input?`[data-field="${input}"]`:""}`)?.getBoundingClientRect();
+  if(!end){
+    /* 节点还没有那个输入口（工具没登记、或这条是数据引用）时，收到节点左边缘，线照样画出来 */
+    const box=board.querySelector(`[data-node="${to}"]`)?.getBoundingClientRect();
+    if(box)end={left:box.left,top:box.top,width:0,height:box.height};
+  }
   if(!start||!end)return null;
   const zoom=boardZoom(board);
   const x=(start.left+start.width/2-bounds.left)/zoom,y=(start.top+start.height/2-bounds.top)/zoom;
@@ -3154,7 +3190,7 @@ function draw(){
     const edgeActive=runEdges.has(edge[0]+'\u0000'+edge[1]);
     ctx.strokeStyle=edge===selected?styles.getPropertyValue('--node-compound').trim():(edgeActive?styles.getPropertyValue('--accent').trim():wire);
     ctx.lineWidth=edge===selected?5:(edgeActive?3.8:2.3);
-    ctx.setLineDash(edge[2]==="url"&&["off","rename"].includes(catalogMode)?[5,5]:[]);
+    ctx.setLineDash(edge[2]==="after"?[]:[5,4]); /* 实线=先后，虚线=数据引用 */
     ctx.stroke(path);
   }
   if(wireDrag?.moved){
@@ -5104,6 +5140,15 @@ async function load() {
         if(!fl.length) return;   /* 服务端是空的，不要覆盖本地画布 */
         var mine=localSavedAt();
         if(mine && mine>=d.savedAt) return;
+        var localFlows=[];
+        try{ localFlows=(JSON.parse(localStorage.getItem(KEY)||'{}').flows)||[]; }catch(e){}
+        var serverIds={};
+        fl.forEach(function(f){ serverIds[f.id]=1; });
+        var extra=localFlows.filter(function(f){ return f && !serverIds[f.id]; });
+        if(extra.length){
+          console.info('本地有 '+extra.length+' 条流程服务端还没有（'+extra.map(function(f){return f.name;}).join('、')+'），不拿服务端覆盖本地');
+          return;
+        }
         if(typeof window.applyServerSnapshot==='function'&&window.applyServerSnapshot(d.snapshot)){
           console.info('从服务端载入工程（原地应用，没有重载）',d.savedAt);
           return;
