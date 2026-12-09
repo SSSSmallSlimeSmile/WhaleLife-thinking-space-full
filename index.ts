@@ -2849,17 +2849,23 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       // 上游没有"许愿原话"这个字段，只能如实用技能名；不编造参数。
       wish: { text: `运行技能 ${t.skill}`, skill: t.skill },
       status: t.status,
+      // 没下游依赖的步骤失败时，上游记的是 skipped + error。那几个字会让人以为「压根没跑」，
+      // 实际是跑了没成。有 error 就按 failed 显示，总数也照这个数。
       events: steps.map(step => ({
         id: step.id,
         tool: step.tool,
         plugin: step.plugin,
-        status: step.status,
+        status: step.status === "skipped" && step.error ? ("failed" as RunStatus) : step.status,
         ms: step.elapsedMs,
         error: step.error,
         detail: { input: step.input ?? null, output: step.output ?? null },
       })),
       edges,
-      totals: { ms: totalMs, steps: steps.length, failed: steps.filter(step => step.status === "failed").length },
+      totals: {
+        ms: totalMs,
+        steps: steps.length,
+        failed: steps.filter(step => step.status === "failed" || (step.status === "skipped" && step.error)).length,
+      },
     };
   }
   const tracesHandler = async (req: any, res: any) => {
