@@ -265,7 +265,7 @@ function validateSkill(id: unknown, spec: unknown, catalog: Map<string, ToolCont
 
 // ---- 执行器：第二阶段 ----
 type RunStatus = "ok" | "empty" | "failed" | "uncertain" | "blocked" | "skipped";
-type StepResult = { id: string; tool: string; plugin: string; status: RunStatus; elapsedMs: number; startedAt?: number; endedAt?: number; input: unknown; output: unknown; error?: string; attempts?: { value: unknown; status: string; elapsedMs: number; error?: string }[]; tries?: { key: string; hit: number; total: number }[] };
+type StepResult = { id: string; tool: string; plugin: string; status: RunStatus; elapsedMs: number; startedAt?: number; endedAt?: number; input: unknown; output: unknown; error?: string; resumed?: boolean; attempts?: { value: unknown; status: string; elapsedMs: number; error?: string }[]; tries?: { key: string; hit: number; total: number }[] };
 
 type ParallelStep = Step & { dependsOn: string[] };
 function planParallelSteps(skill: Pick<Skill, "steps" | "params">): ParallelStep[][] {
@@ -407,7 +407,15 @@ type CanvasSnap = {
   nodes: { id: string; name: string; plugin: string; category?: string; x?: number; y?: number; status?: string }[];
   edges: { from: string; to: string; label?: string }[];
 };
-type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string; canvas?: CanvasSnap; live?: boolean };
+type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string; canvas?: CanvasSnap; live?: boolean; given?: JsonObject; feed?: JsonObject; resumedFrom?: string; parallel?: boolean; layers?: unknown; totalSteps?: number; revision?: number };
+
+function snapshotFeed(previous: Map<string, unknown>): { feed?: JsonObject } {
+  try {
+    return { feed: JSON.parse(JSON.stringify(Object.fromEntries(previous))) };
+  } catch {
+    return {};
+  }
+}
 
 // 已知会动外部世界的工具：写盘、跑命令、发消息、发图、发声、出图。
 // 名单不完备时仍要靠工具自己声明的 danger；这里只把「名字我们认得出」的那些兜住。
@@ -1267,7 +1275,19 @@ export function apply(ctx: Context) {
     try {
       const dir = join(tracesDir, dayStamp());
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, id + ".json"), JSON.stringify({ ...value, savedAt: Date.now() }), "utf8");
+      const saved = { ...value, savedAt: Date.now() };
+      const json = JSON.stringify(saved, (key, item) => {
+        // feed 序列化失败时，同一份输出也可能还在步骤回执里。
+        if (key !== "steps" || value.feed !== undefined || item !== value.steps) return item;
+        return value.steps.map(step => {
+          try { JSON.stringify(step); return step; }
+          catch {
+            const { id, tool, plugin, status, elapsedMs, resumed } = step;
+            return { id, tool, plugin, status, elapsedMs, resumed, input: null, output: null };
+          }
+        });
+      });
+      writeFileSync(join(dir, id + ".json"), json, "utf8");
       sweepTraces();
     } catch (error) {
       ctx.logger.warn(`思维空间：回执 ${id} 没落盘`, error);
@@ -2604,13 +2624,14 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   });
   // ---- 第二阶段：真执行 ----
   let runSeq = 0;
-  ctx.tools.register<{ id: string; params?: JsonObject; confirmSideEffects?: boolean; via?: "user" | "self"; wish?: string }>({
+  ctx.tools.register<{ id: string; params?: JsonObject; confirmSideEffects?: boolean; via?: "user" | "self"; wish?: string; resumeFrom?: string }>({
     name: "space_run", displayName: "运行思维空间技能", danger: "safe",
     description: "按技能定义依次执行各步骤，参数中的 ${名称} 与 ${步骤id.字段路径} 会在运行时填成真实值。只读链直接跑；链里含写文件、执行命令、发图、发声等副作用步骤时，须显式传 confirmSideEffects:true。失败分六态：ok 正常；empty 上游无数据、后续步骤未启动；failed 可重试；uncertain 结果未知不得自动重试；blocked 缺前置条件；skipped 这一步没结果但后面不依赖它，已继续。运行期间技能被改过时会带 staleDefinition。",
     schema: { type: "object", additionalProperties: false, required: ["id"],
       properties: {
         id: { type: "string" },
         params: { type: "object" },
+        resumeFrom: { type: "string", description: "断点续跑：传一条已中断运行的 runId，已完成的步骤不重放，从断点往后跑。" },
         taskId: { type: "string", description: "任务 ID，可省略。同一个 ID 重复提交只回查已有结果，不会重新执行；超时后先查再决定要不要重跑。" },
         confirmSideEffects: { type: "boolean", description: "链中含副作用步骤时必须显式为 true。" },
         via: { type: "string", enum: ["user", "self"], description: "谁发起的，只用于统计：用户明确点名这条技能填 user；自己判断该用填 self（默认）。" },
@@ -2647,9 +2668,48 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const rawGiven = args?.params && record(args.params) ? args.params : {};
       const startRevision = Number(skill.revision ?? 0);
       const givenIds = pickParam(skill, rawGiven);
+      const resumeFrom = args?.resumeFrom;
+      const steps: StepResult[] = [];
+      const previous = new Map<string, unknown>();
+      let completed = 0;
+      if (resumeFrom !== undefined) {
+        const trace = traces.get(resumeFrom) ?? findTraceFromDisk(resumeFrom);
+        if (!trace) return blockedW(skill.id, "找不到那次运行的记录：" + resumeFrom);
+        if (trace.skill !== skill.id) return blockedW(skill.id, "那条记录是别的技能的");
+        if (JSON.stringify(trace.given) !== JSON.stringify(givenIds))
+          return blockedW(skill.id, "参数跟那次不一样，续跑会接错数据");
+        if (trace.parallel || trace.layers) return blockedW(skill.id, "并行技能暂不支持续跑");
+        if (trace.live !== true || !Array.isArray(trace.steps)) return blockedW(skill.id, "那条记录不是中断的运行");
+        if (trace.revision !== undefined && trace.revision !== startRevision)
+          return blockedW(skill.id, "技能定义已修改，无法对齐断点");
+
+        let offset = 0;
+        for (const step of skill.steps) {
+          const first = trace.steps[offset];
+          if (first?.status !== "ok") break;
+          const hasFeed = record(trace.feed) && Object.hasOwn(trace.feed, step.id);
+          if (step.foreach && first.id === step.id + "#1" && record(trace.feed) && !hasFeed) break;
+          const count = step.foreach && hasFeed && Array.isArray(trace.feed?.[step.id])
+            ? (trace.feed[step.id] as unknown[]).length : 1;
+          const rows = trace.steps.slice(offset, offset + count);
+          if (!hasFeed || count === 0 || rows.length !== count || rows.some((row, i) =>
+            row.status !== "ok" || row.id !== (step.foreach ? step.id + "#" + (i + 1) : step.id)
+            || row.tool !== step.tool || row.plugin !== step.plugin))
+            return blockedW(skill.id, "断点的步骤或输出无法恢复，续跑可能重放已完成的步骤");
+          steps.push(...rows.map(row => ({ ...row, resumed: true })));
+          previous.set(step.id, trace.feed?.[step.id]);
+          offset += count;
+          completed += 1;
+        }
+        const partial = skill.steps[completed];
+        if (trace.steps.slice(offset).some(row => row.status === "ok" &&
+          !(partial?.foreach && row.id.startsWith(partial.id + "#") && !Object.hasOwn(trace.feed ?? {}, partial.id))))
+          return blockedW(skill.id, "断点之后已有成功步骤，续跑会重放已完成的步骤");
+      }
       const missing = missingParams(skill, rawGiven);
       if (missing.length) return blockedW(skill.id, "缺少必填参数：" + missing.join("、"));
       const mode = parallelMode(skill.steps);
+      if (resumeFrom !== undefined && mode === "parallel") return blockedW(skill.id, "并行技能暂不支持续跑");
       const fallback = mode === "fallback" ? "并行结构里有步骤带了 when、foreach、$try、rank 或使用了 LLM 工具，这次按串行跑。" : "";
       let layers: ParallelStep[][] | undefined;
       if (mode === "parallel") {
@@ -2660,14 +2720,15 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       // 预检：所有步骤的工具必须存在、归属一致
       const catalog = await catalogByName();
       const unavailable: string[] = [];
-      for (const step of skill.steps) {
+      const pendingSteps = skill.steps.slice(completed);
+      for (const step of pendingSteps) {
         const tool = catalog.get(step.tool);
         if (!tool || (tool.plugin && tool.plugin !== step.plugin)) unavailable.push(step.id + " " + step.tool);
       }
       // 危险等级统一走 dangerFor：跟界面、加壳、复算同一个口径。
       // 不再「工具没有 danger 就回落存盘的 skill.danger」——那条路会把未知降成 safe。
-      const resolvedDanger = dangerFor(skill.steps, catalog, skill.danger);
-      const sideEffects = resolvedDanger !== "safe" || skill.steps.some(step => sideEffectTools.has(step.tool));
+      const resolvedDanger = dangerFor(pendingSteps, catalog, skill.danger);
+      const sideEffects = pendingSteps.length > 0 && (resolvedDanger !== "safe" || pendingSteps.some(step => sideEffectTools.has(step.tool)));
       if (unavailable.length) return blockedW(skill.id, "工具不可用：" + unavailable.join("、"),
         skill.steps.map(step => ({ id: step.id, tool: step.tool, plugin: step.plugin, status: "blocked" as RunStatus, elapsedMs: 0, input: null, output: null })));
       if (sideEffects && args?.confirmSideEffects !== true)
@@ -2676,13 +2737,16 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
 
       const callerPermission = String((session as any)?.permission ?? "ask");
       const stepTimeout = (await readSettings()).stepTimeoutSeconds;
-      const steps: StepResult[] = [];
-      const previous = new Map<string, unknown>();
       let lastStatus: RunStatus = "ok";
       // 运行中就把当前进度写进 traces（覆盖同一个 runId 文件）：
       // 组里能看见跑到哪一步，不用等整条链跑完。画布快照跑完才抓，这里沿用旧的。
-      let runningIndex = 0;
+      let runningIndex = completed;
       const parallel = layers && { order: skill.steps.map(step => step.id), running: new Set<string>() };
+      const checkpoint = {
+        given: givenIds, totalSteps: skill.steps.length, revision: startRevision,
+        ...(parallel ? { parallel: true } : {}),
+        ...(resumeFrom !== undefined ? { resumedFrom: resumeFrom } : {}),
+      };
       const liveSnapshot = () => {
         try {
           const prior = traces.get(runId);
@@ -2691,6 +2755,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           const canvas = prior?.canvas ? JSON.parse(JSON.stringify(prior.canvas)) : (captureCanvas(skill.id) || null);
           if (canvas) paintCanvasStatuses(canvas, steps, parallel ? null : runningIndex, parallel);
           const snap: RunResult = { status: lastStatus, runId, skill: skill.id, steps: [...steps],
+            ...checkpoint, ...snapshotFeed(previous),
             ...(wish ? { wish } : {}), live: true, ...(canvas ? { canvas } : {}) };
           traces.delete(runId);
           traces.set(runId, snap);
@@ -2698,7 +2763,12 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           trimTraces();
         } catch { /* 进度写不进去不该把技能本身弄挂 */ }
       };
-      const track = (r: StepResult) => { steps.push(r); liveSnapshot(); return r; };
+      const track = (r: StepResult) => {
+        steps.push(r);
+        if (parallel && r.status === "ok") previous.set(r.id, r.output);
+        liveSnapshot();
+        return r;
+      };
       liveSnapshot();
       if (layers && parallel) {
         lastStatus = await runParallelSteps(layers, givenIds, parallel.running, liveSnapshot, track, step =>
@@ -2706,7 +2776,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
             id: runId, permission: callerPermission, origin: { plugin: "thinking-space", action: step.id },
           } as any), stepTimeout, session.signal);
       } else
-      for (const step of skill.steps) {
+      for (const step of pendingSteps) {
         liveSnapshot();
         runningIndex += 1;
         if (session.signal?.aborted) { lastStatus = "uncertain"; break; }
@@ -2855,13 +2925,13 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
               stepBroke = true;
               break;
             }
+            if (!looping) previous.set(step.id, output);
             track({ id: tag, tool: step.tool, plugin: step.plugin, status: "ok", elapsedMs, input, output, ...(attempts.length ? { attempts } : {}),
               ...(tryKeys.length && (hitIndex >= 0 || rankInfo.rank !== undefined) ? { tries: [{ key: tryKeys[0],
               hit: rankInfo.rank !== undefined ? rankInfo.rank - 1 : hitIndex,
               total: rankInfo.total ?? plans.length,
               ...(rankInfo.rank !== undefined ? { requested: rankInfo.rank } : {}) }] } : {}) });
             if (looping) { collected.push(output); continue; }
-            previous.set(step.id, output);
             // 上游没产出：结果为空，或下一步参数里仍留着解析不了的占位符 → empty，后续步骤不启动
             {
               const nextStep = skill.steps.find(item => item.id === step.next);
@@ -2892,7 +2962,10 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           }
         }
         if (stepBroke) break;
-        if (looping) previous.set(step.id, collected);
+        if (looping) {
+          previous.set(step.id, collected);
+          liveSnapshot();
+        }
       }
       // 读到东西不等于读对了：拿用户那句查询跟最后一步的正文比一下字面重合。
       const queryText = Object.values(givenIds).find(value => typeof value === "string" && (value as string).trim().length >= 2) as string | undefined;
@@ -2903,7 +2976,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       if (allSkipped) lastStatus = "failed";
       const lastError = parallel ? steps.find(step => step.status === lastStatus && step.error)?.error : steps[steps.length - 1]?.error;
       await bumpStat(skill.id, lastStatus, lastError ?? "", (session as any)?.origin?.action === "web_run" ? "page" : (args?.via === "user" ? "user" : "self"));
-      const result: RunResult & { staleDefinition?: boolean; definitionRevision?: number } = { status: lastStatus, runId, skill: skill.id, steps, ...(relevance ? { relevance } : {}), ...(wish ? { wish } : {}) };
+      const result: RunResult & { staleDefinition?: boolean; definitionRevision?: number } = { status: lastStatus, runId, skill: skill.id, steps,
+        ...checkpoint, ...snapshotFeed(previous), ...(relevance ? { relevance } : {}), ...(wish ? { wish } : {}) };
       if (allSkipped) result.error = "所有步骤都没跑成，这条技能什么都没做。第一步：" + (steps[0]?.error ?? "没有给出原因");
       else if (lastStatus === "empty") result.error = "上游没有产出数据，后续步骤没有启动。";
       else if (lastStatus === "skipped") result.error = "有步骤没跑成，但后面的步骤不依赖它，已继续跑到最后：" + steps.filter(item => item.status === "skipped").map(item => item.id + "（" + (item.error ?? "没有产出") + "）").join("、");
@@ -3588,6 +3662,50 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   };
   // ctx.web.api 只注册 POST，画布是 GET，所以两头都挂。
   ctx.web.page("/plugins/thinking-space/traces", tracesHandler, { title: "事件组", navigation: false });
+  ctx.web.page("/plugins/thinking-space/interrupted", async (req, res) => {
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    if (String(req.method ?? "GET").toUpperCase() !== "GET")
+      return send(405, { ok: false, error: "只支持 GET。" });
+    const skills = (await readStore().catch(() => ({ skills: [] }))).skills;
+    const items = [];
+    const cutoff = Date.now() - 120_000;
+    const listDir = (dir: string) => {
+      try { return readdirSync(dir, { withFileTypes: true }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
+    };
+    for (const day of listDir(tracesDir)) {
+      if (!day.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(day.name)) continue;
+      const dir = join(tracesDir, day.name);
+      for (const entry of listDir(dir)) {
+        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+        try {
+          const file = join(dir, entry.name);
+          const { mtimeMs } = statSync(file);
+          if (mtimeMs >= cutoff) continue;
+          const trace: RunResult = JSON.parse(readFileSync(file, "utf8"));
+          if (trace?.live !== true || !Array.isArray(trace.steps)) continue;
+          const done = new Set<string>();
+          for (const step of trace.steps) {
+            if (step.status !== "ok") continue;
+            const id = step.id.replace(/#\d+$/, "");
+            if (id === step.id || Object.hasOwn(trace.feed ?? {}, id)) done.add(id);
+          }
+          const totalSteps = trace.totalSteps ?? skills.find(skill => skill.id === trace.skill)?.steps?.length
+            ?? Math.max(done.size, trace.canvas?.nodes.length ?? 0);
+          items.push({ runId: trace.runId, skill: trace.skill, wish: trace.wish ?? "",
+            at: new Date(mtimeMs).toISOString(), doneSteps: done.size, totalSteps, steps: trace.steps });
+        } catch { /* 回执写到一半或已清理，跳过这一条。 */ }
+      }
+    }
+    items.sort((a, b) => b.at.localeCompare(a.at));
+    return send(200, { ok: true, items });
+  }, { title: "中断的运行", navigation: false });
   ctx.web.api("/plugins/thinking-space/wish", async (req: any, res: any) => {
     const send = (status: number, data: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
