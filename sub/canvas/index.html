@@ -399,6 +399,12 @@ button.market-entry{background:transparent}
 .rg-row-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .rg-row-sub{font-size:10px;font-weight:400;opacity:.55;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:900px){.fb-shell{grid-template-columns:1fr}.fb-side{position:static;max-height:none}}
+.node-group{position:absolute;border:1px dashed var(--accent);border-radius:14px;background:transparent;z-index:0;pointer-events:none;opacity:.75}
+.node-group-head{position:absolute;left:0;top:0;height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:12px;color:var(--muted);pointer-events:auto;cursor:grab;user-select:none;border-radius:14px 14px 0 0}
+.node-group-head:hover{background:var(--hover)}
+.node-group-head strong{color:var(--ink);font-weight:600}
+.node-group-head button{border:0;background:transparent;padding:0 4px;color:var(--muted);cursor:pointer;font-size:14px;line-height:1}
+.group-marquee{position:absolute;border:1px dashed var(--accent);background:rgba(127,240,209,.08);border-radius:6px;pointer-events:none;z-index:5}
 </style>
 <style>
 /* ---- 状态记录（实时，2.5D 卡片）---- */
@@ -3680,6 +3686,90 @@ async function syncHostSkills(options={}){
   showDialog('同步宿主技能组',`<p>宿主技能库现在 ${meta.total} 条：功能组 ${meta.single} 条、复合功能组 ${meta.composite} 条。</p>${meta.allowUse?'':'<p class="muted">宿主那边「允许使用整理好的技能」是关着的，这些组暂时不会被自动调用。</p>'}<p class="muted">技能组是宿主那头的定义，画布这边只读：要改就去思维空间的技能列表改，或者把画布上的功能「发布到思维空间」。</p><div class="actions">${closeButton}</div>`);
   return {ok:true,total:meta.total,single:meta.single,composite:meta.composite};
 }
+function groupList(flow){return Array.isArray(flow.groups)?flow.groups:[];}
+function groupMarkup(flow){
+  return groupList(flow).filter(g=>g&&Array.isArray(g.nodes)&&g.nodes.length).map(g=>'<section class="node-group" data-group="'+safe(g.id)+'"><div class="node-group-head"><strong>'+safe(g.name||'组')+'</strong><span class="ng-count" data-group-count="'+safe(g.id)+'"></span><button type="button" data-action="ungroup" data-group="'+safe(g.id)+'" title="解散这组">×</button></div></section>').join('');
+}
+function positionGroups(){
+  const board=main.querySelector('.board');if(!board)return;
+  const flow=getFlow();const groups=flow?groupList(flow):[];
+  if(!groups.length)return;
+  const nodes=new Map();
+  for(const n of board.querySelectorAll('.node'))nodes.set(n.dataset.node,n);
+  for(const el of board.querySelectorAll('.node-group')){
+    const g=groups.find(item=>item.id===el.dataset.group);
+    const members=g?g.nodes.map(id=>nodes.get(id)).filter(Boolean):[];
+    if(!members.length){el.remove();continue;}
+    const pad=16,top=30;let left=Infinity,up=Infinity,right=-Infinity,bottom=-Infinity;
+    for(const n of members){
+      const x=parseFloat(n.style.left)||0,y=parseFloat(n.style.top)||0;
+      left=Math.min(left,x);up=Math.min(up,y);
+      right=Math.max(right,x+n.offsetWidth);bottom=Math.max(bottom,y+n.offsetHeight);
+    }
+    el.style.left=(left-pad)+'px';el.style.top=(up-top)+'px';
+    el.style.width=(right-left+pad*2)+'px';el.style.height=(bottom-up+top+pad)+'px';
+    const count=el.querySelector('[data-group-count]');
+    if(count)count.textContent=members.length+' 格';
+  }
+}
+function currentCanvasView(){const flow=getFlow();if(!flow)return null;return views[flow.id]??={};}
+function beginGroupDrag(event){
+  const head=event.target.closest('.node-group-head');
+  if(!head||event.button!==0||event.target.closest('button'))return false;
+  const el=head.closest('.node-group'),board=head.closest('.board');
+  if(!el||!board)return false;
+  const flow=getFlow();const group=flow?groupList(flow).find(g=>g.id===el.dataset.group):null;
+  if(!flow||!group)return false;
+  const members=group.nodes.map(id=>flow.nodes.find(n=>n.id===id)).filter(Boolean);
+  if(!members.length)return false;
+  const snapshot=canvasSnapshot(flow),zoom=boardZoom(board)||1;
+  const origin=members.map(n=>({n,x:n.x,y:n.y}));
+  const sx=event.clientX,sy=event.clientY;
+  try{head.setPointerCapture(event.pointerId);}catch{}event.preventDefault();
+  head.onpointermove=move=>{
+    const dx=Math.round((move.clientX-sx)/zoom),dy=Math.round((move.clientY-sy)/zoom);
+    for(const item of origin){item.n.x=Math.max(12,item.x+dx);item.n.y=Math.max(12,item.y+dy);}
+    for(const n of members){const nodeEl=board.querySelector('[data-node="'+CSS.escape(n.id)+'"]');if(nodeEl){nodeEl.style.left=n.x+'px';nodeEl.style.top=n.y+'px';}}
+    positionGroups();draw();
+  };
+  head.onpointerup=head.onlostpointercapture=()=>{
+    head.onpointermove=null;head.onpointerup=null;head.onlostpointercapture=null;
+    const changed=origin.some(item=>item.n.x!==item.x||item.n.y!==item.y);
+    if(changed){rememberCanvas(flow,snapshot);persist();renderEditor();}
+  };
+  return true;
+}
+function beginGroupSelect(event){
+  const view=currentCanvasView();
+  const board=event.target.closest('.board');
+  if(!view||!view.groupMode||!board||event.target!==board||event.button!==0)return false;
+  const zoom=boardZoom(board)||1,bounds=board.getBoundingClientRect();
+  const viewport=board.closest('.viewport');if(!viewport)return false;
+  const startX=(event.clientX-bounds.left)/zoom,startY=(event.clientY-bounds.top)/zoom;
+  const box=document.createElement('div');box.className='group-marquee';board.append(box);
+  let moved=false,last={x:startX,y:startY};
+  try{board.setPointerCapture(event.pointerId);}catch{}event.preventDefault();
+  const point=ev=>({x:(ev.clientX-bounds.left)/zoom,y:(ev.clientY-bounds.top)/zoom});
+  board.onpointermove=move=>{last=point(move);if(!moved&&Math.hypot(last.x-startX,last.y-startY)<6)return;moved=true;box.style.left=Math.min(startX,last.x)+'px';box.style.top=Math.min(startY,last.y)+'px';box.style.width=Math.abs(last.x-startX)+'px';box.style.height=Math.abs(last.y-startY)+'px';};
+  board.onpointerup=up=>{
+    board.onpointermove=null;board.onpointerup=null;box.remove();
+    view.groupMode=false;
+    if(!moved){view.status='已退出框选。';renderEditor();return;}
+    const rect={left:Math.min(startX,last.x),top:Math.min(startY,last.y),right:Math.max(startX,last.x),bottom:Math.max(startY,last.y)};
+    const flow=getFlow();const hit=[];
+    for(const n of board.querySelectorAll('.node')){
+      const x=parseFloat(n.style.left)||0,y=parseFloat(n.style.top)||0;
+      if(x+n.offsetWidth>rect.left&&x<rect.right&&y+n.offsetHeight>rect.top&&y<rect.bottom)hit.push(n.dataset.node);
+    }
+    if(hit.length<2){view.status='至少框住两个节点才能成组。';renderEditor();return;}
+    const group={id:'g'+Date.now().toString(36),name:'组 '+((flow.groups||[]).length+1),nodes:hit};
+    flow.groups=[...(flow.groups||[]),group];
+    view.status='成组：'+group.name+'（'+hit.length+' 格）';
+    rememberCanvas(flow);persist();renderEditor();
+  };
+  board.onlostpointercapture=()=>{board.onpointermove=null;board.onpointerup=null;box.remove();};
+  return true;
+}
 function renderEditor(){
   const flow=getFlow(), view=views[flow.id]??={};
   parkWishPanel();
@@ -3691,7 +3781,7 @@ function renderEditor(){
   }
   const width=Math.max(880,...flow.nodes.map(node=>node.x+230));
   const height=Math.max(440,...flow.nodes.map(node=>node.y+190));
-  main.innerHTML=`<div class="toolbar flow-toolbar"><h1 title="${safe(flow.name)}">${safe(flow.name)}</h1><span class="flow-kind" data-node-kind="${flow.compound?"compound":"function"}" title="${safe(flow.note||"")}">${flow.catalogCode?safe(flow.catalogCode)+" · ":""}${flow.compound?"复合功能":"独立功能"}</span><div class="flow-actions">${view.returnTo?'<button data-action="return-canvas">返回上级画布</button>':''}${zoomControls(view)}<button data-action="undo-canvas" title="Ctrl+Z" ${view.history?.length?"":"disabled"}>撤销</button><button data-action="redo-canvas" title="Ctrl+Shift+Z" ${view.future?.length?"":"disabled"}>重做</button><button data-action="clean-idle-nodes" title="清理没有任何连线的节点">清理空闲节点</button><button data-action="delete-selection" class="delete-selection" hidden>删除</button>${flow.demo?scenarioControls(flow,view):""}<button data-action="drawer" aria-expanded="${view.palette!==false}">节点栏</button><button data-action="save-canvas">保存画布</button><button data-flow-publish="${safe(flow.id)}">发布到思维空间</button><button data-flow-run="${flow.id}">运行表单</button><button data-action="show-wish" class="wish-launch-button" aria-expanded="${view.panel==="wish"}">聊聊${wishUnread?" ("+wishUnread+")":""}</button><button class="primary" data-action="run" ${view.running?"disabled":""}>${view.running?"模拟运行中…":"试跑"}</button></div>${chatRunPreview(flow,view)}</div><div class="editor">${view.palette===false?"":paletteMarkup(flow)+panelSplitter("palette","调整节点栏宽度")}<div class="viewport" data-flow="${flow.id}"><div class="board" data-zoom="${view.zoom||1}" style="zoom:${view.zoom||1};min-width:max(${width}px, calc(100% + 360px));min-height:max(${height}px, calc(100% + 240px))"><canvas aria-hidden="true"></canvas>${flow.nodes.map(node=>nodeMarkup(node,view)).join('')}</div><div class="status" role="status">${safe(view.status||'点击节点或连线选中 · 拖动空白处平移画布')}</div></div>${view.panel?panelSplitter("side","调整右侧栏宽度")+'<aside class="side"></aside>':''}</div>`;
+  main.innerHTML=`<div class="toolbar flow-toolbar"><h1 title="${safe(flow.name)}">${safe(flow.name)}</h1><span class="flow-kind" data-node-kind="${flow.compound?"compound":"function"}" title="${safe(flow.note||"")}">${flow.catalogCode?safe(flow.catalogCode)+" · ":""}${flow.compound?"复合功能":"独立功能"}</span><div class="flow-actions">${view.returnTo?'<button data-action="return-canvas">返回上级画布</button>':''}${zoomControls(view)}<button data-action="undo-canvas" title="Ctrl+Z" ${view.history?.length?"":"disabled"}>撤销</button><button data-action="redo-canvas" title="Ctrl+Shift+Z" ${view.future?.length?"":"disabled"}>重做</button><button data-action="group-mode"${view.groupMode?' class="primary"':''} title="在空白处拖一个框，圈住要成组的节点">框选成组</button><button data-action="clean-idle-nodes" title="清理没有任何连线的节点">清理空闲节点</button><button data-action="delete-selection" class="delete-selection" hidden>删除</button>${flow.demo?scenarioControls(flow,view):""}<button data-action="drawer" aria-expanded="${view.palette!==false}">节点栏</button><button data-action="save-canvas">保存画布</button><button data-flow-publish="${safe(flow.id)}">发布到思维空间</button><button data-flow-run="${flow.id}">运行表单</button><button data-action="show-wish" class="wish-launch-button" aria-expanded="${view.panel==="wish"}">聊聊${wishUnread?" ("+wishUnread+")":""}</button><button class="primary" data-action="run" ${view.running?"disabled":""}>${view.running?"模拟运行中…":"试跑"}</button></div>${chatRunPreview(flow,view)}</div><div class="editor">${view.palette===false?"":paletteMarkup(flow)+panelSplitter("palette","调整节点栏宽度")}<div class="viewport" data-flow="${flow.id}"><div class="board" data-zoom="${view.zoom||1}" style="zoom:${view.zoom||1};min-width:max(${width}px, calc(100% + 360px));min-height:max(${height}px, calc(100% + 240px))"><canvas aria-hidden="true"></canvas>${groupMarkup(flow)}${flow.nodes.map(node=>nodeMarkup(node,view)).join('')}</div><div class="status" role="status">${safe(view.status||'点击节点或连线选中 · 拖动空白处平移画布')}</div></div>${view.panel?panelSplitter("side","调整右侧栏宽度")+'<aside class="side"></aside>':''}</div>`;
   const viewport=main.querySelector('.viewport');
   viewport.scrollLeft=view.x||0; viewport.scrollTop=view.y||0;
   viewport.onscroll=()=>{view.x=viewport.scrollLeft;view.y=viewport.scrollTop;};
@@ -3701,6 +3791,7 @@ function renderEditor(){
   syncCanvasSelection(flow,view);
   renderCanvasRunStates(view);
   draw();
+  positionGroups();
 }
 function zoomControls(view){
   const percent=Math.round((view.zoom||1)*100);
@@ -4419,6 +4510,8 @@ document.addEventListener('click',event=>{
     }
     case 'locate-run-node':locateCanvasNode(button.dataset.flowId||flow?.id,button.dataset.nodeId);break;
     case 'redo-canvas':travelCanvasHistory(flow,true);break;
+    case 'group-mode':view.groupMode=!view.groupMode;view.status=view.groupMode?'在画布空白处拖一个框，圈住要成组的节点。':'已退出框选。';renderEditor();break;
+    case 'ungroup':{const gid=button.dataset.group;const before=(flow.groups||[]).length;flow.groups=(flow.groups||[]).filter(g=>g.id!==gid);view.status=before!==(flow.groups||[]).length?'已解散这组。':'这组已经不在了。';rememberCanvas(flow);persist();renderEditor();break;}
     case 'clean-idle-nodes':cleanIdleNodes(flow,view);break;
     case 'node-run-result':
       view.panel='run';renderEditor();
@@ -4610,6 +4703,8 @@ main.addEventListener('pointerdown',event=>{
     port.onlostpointercapture=()=>{if(wireDrag){wireDrag=null;if(board)clearWireTargets(board);draw();}};
     return;
   }
+  if(beginGroupDrag(event))return;
+  if(beginGroupSelect(event))return;
   if(beginCanvasPan(event))return;
   const head=event.target.closest('.node-head');
   if(!head||event.button!==0||event.target.closest('button'))return;
@@ -4621,7 +4716,7 @@ main.addEventListener('pointerdown',event=>{
   head.setPointerCapture(event.pointerId);
   head.onpointermove=move=>{
     node.x=Math.max(12,Math.round(move.clientX/zoom-startX));node.y=Math.max(12,Math.round(move.clientY/zoom-startY));
-    element.style.left=node.x+'px';element.style.top=node.y+'px';draw();
+    element.style.left=node.x+'px';element.style.top=node.y+'px';positionGroups();draw();
   };
   head.onlostpointercapture=()=>{
     head.onpointermove=null;
