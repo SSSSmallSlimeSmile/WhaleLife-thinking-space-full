@@ -365,6 +365,23 @@ button.market-entry{background:transparent}
 .io-editor>button{margin-top:2px;font-size:12px}
 </style>
 <style>
+/* ---- 事件组（实时，2.5D 卡片）---- */
+.le-wrap{perspective:1000px}
+.le-row{display:flex;flex-wrap:wrap;gap:14px;padding:6px 2px 12px}
+.le-card{flex:0 1 236px;position:relative;padding:11px 14px 10px 16px;border-radius:12px;
+  background:linear-gradient(180deg,rgba(127,127,127,.13),rgba(127,127,127,.07));border:1px solid rgba(127,127,127,.26);
+  box-shadow:0 1px 0 rgba(255,255,255,.09) inset,0 2px 0 -1px rgba(0,0,0,.25),0 16px 24px -20px rgba(0,0,0,.85);
+  transition:transform .18s ease,box-shadow .18s ease}
+.le-card::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:2px;border-radius:2px;background:var(--le-c,#8a94a3)}
+.le-card.running::before{animation:leBreath 1.4s ease-in-out infinite}
+.le-card:hover{transform:translateY(-2px);box-shadow:0 16px 24px -16px rgba(0,0,0,.6)}
+.le-card.stale{opacity:.55}
+@keyframes leBreath{0%,100%{opacity:.35}50%{opacity:1}}
+.le-name{font-size:13.5px;font-weight:500;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.le-meta{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:11px;opacity:.78}
+.le-by{padding:1px 6px;border-radius:99px;border:1px solid currentColor;color:var(--le-c,#8a94a3);opacity:.9}
+.le-card .le-stale{color:var(--rg-uncertain)}
+.le-empty{padding:22px 4px;opacity:.6;font-size:13px}
 /* ---- 运行记录（L1 事件组）---- */
 .rg-wrap{max-width:1180px;margin:0 auto;padding:20px clamp(12px,3vw,32px) 60px;
   --rg-ok:#0D9488;--rg-failed:#C93B32;--rg-uncertain:#D97706;--rg-skipped:#9CA3AF;--rg-blocked:#5B708B;--rg-track:var(--base)}
@@ -711,6 +728,7 @@ const libraryTabs=new Map([
   ['compound-library','复合功能库'],
   ['skill-library','技能组'],
   ['run-groups','运行记录'],
+  ['live-events','事件组'],
 ]);
 let hostSkills=null,hostSkillMeta=null,syncingHostSkills=false,hostSkillsTried=false;
 const groupFlow={
@@ -2948,6 +2966,68 @@ function loadRunGroups() {
     .catch(e => { rgState.error = e.message; })
     .then(() => { rgState.loading = false; repaintRunGroups(); });
 }
+/* ---- 事件组：此刻谁在跑 ---- */
+let leState={items:[],counts:{},meta:'',error:''},leTimer=null;
+const leNames={self:'勘',hands:'本机手',codex:'前辈',marvis:'小马',antigravity:'Gemini'};
+const leColors={self:'#5b8def',hands:'#6b9e6b',codex:'#3ea0a0',marvis:'#9b7bd4',antigravity:'#d0a24a','勘':'#5b8def','本机手':'#6b9e6b','前辈':'#3ea0a0','小马':'#9b7bd4','Gemini':'#d0a24a'};
+function leElapsed(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+'s':Math.floor(s/60)+'m'+(s%60)+'s';}
+function leTick(){
+  const now=Date.now();
+  main.querySelectorAll('[data-le-since]').forEach(el=>{el.textContent=leElapsed(now-Number(el.getAttribute('data-le-since')));});
+}
+function leCard(it,runIdx){
+  const color=leColors[it.executor]||'#8a94a3';
+  const run=!it.stale;
+  const name=it.kind==='model'?'模型在想':(it.title||'(无名调用)');
+  const delay=run?(-(runIdx%3)*0.47).toFixed(2)+'s':'0s';
+  return '<div class="le-card'+(run?' running':' stale')+'" style="--le-c:'+color+';animation-delay:'+delay+'">'+
+    '<div class="le-name" title="'+safe(name)+'">'+safe(name)+'</div>'+
+    '<div class="le-meta"><span class="le-by">'+safe(leNames[it.executor]||it.executor||'?')+'</span>'+
+    '<span data-le-since="'+it.startedAt+'">…</span>'+
+    (it.stale?'<span class="le-stale">可能已死</span>':'')+'</div></div>';
+}
+function lePaint(){
+  const row=main.querySelector('[data-le-row]');if(!row)return;
+  const items=leState.items||[];
+  const sig=items.map(i=>i.id+':'+i.executor).join('|');
+  if(row.dataset.sig!==sig){
+    row.dataset.sig=sig;let runIdx=0;
+    row.innerHTML=items.length?items.map(it=>leCard(it,it.stale?0:runIdx++)).join(''):'<div class="le-empty">现在没有在跑的事。</div>';
+  }
+  leTick();
+}
+function leLoad(){
+  fetch('/plugins/thinking-space/live',{credentials:'same-origin'})
+    .then(r=>r.json())
+    .then(d=>{
+      leState.items=Array.isArray(d.items)?d.items:[];
+      leState.counts=d.counts||{};
+      leState.error='';
+      leState.meta='运行中 '+(leState.counts.running||0)+(leState.counts.stale?' · 疑似已死 '+(leState.counts.stale):'');
+      const m=main.querySelector('[data-le-meta]');if(m)m.textContent=leState.meta;
+      lePaint();
+    })
+    .catch(e=>{
+      leState.error=e.message||String(e);
+      const row=main.querySelector('[data-le-row]');
+      if(row){row.dataset.sig='';row.innerHTML='<div class="le-empty">读不到实时状态：'+safe(leState.error)+'</div>';}
+    });
+}
+function renderEvents(){
+  main.innerHTML='<section class="rg-wrap le-wrap"><div class="rg-bar"><h1>事件组</h1>' +
+    '<span class="rg-meta" data-le-meta>'+safe(leState.meta)+'</span>' +
+    '<button type="button" data-le-refresh>刷新</button>' +
+    '<span class="rg-sub">此刻正在跑的事：派出去的、本机手上的，都在这里。超过 5 分钟没动静的标「可能已死」。</span></div>' +
+    '<div class="le-row" data-le-row></div></section>';
+  main.querySelector('[data-le-refresh]').addEventListener('click',()=>leLoad());
+  lePaint();leLoad();
+  if(leTimer)clearInterval(leTimer);
+  leTimer=setInterval(()=>{
+    if(active!=='live-events'||!main.querySelector('[data-le-row]')){clearInterval(leTimer);leTimer=null;return;}
+    if(document.hidden)return;
+    leLoad();
+  },1000);
+}
 function renderRunGroups() {
   main.innerHTML = '<section class="rg-wrap"><div class="rg-bar"><h1>运行记录</h1>' +
     '<span class="rg-meta">' + safe(rgState.meta) + '</span>' +
@@ -3091,6 +3171,7 @@ function render(){
   }).join('')+renderDetailTabs()+'<button data-action="flows" aria-label="打开或新建工作流">＋</button>';
   tabs.querySelector(`[data-tab="${active}"]`)?.classList.add('active');
   if(active==='run-groups'){renderRunGroups();return;}
+  if(active==='live-events'){renderEvents();return;}
   if(detailTabs[active]){renderNodePage();return;}
   if(active==='skill-library'){renderSkillLibrary();return;}
   if(active==='library'){renderLibrary();return;}
@@ -4757,9 +4838,9 @@ function startWishSync(){
     new MutationObserver(kick).observe(wishPanel,{attributes:true,attributeFilter:['hidden','class']});
   kick();
 }
-async function wishDirect(request,kind){
+async function wishDirect(request,kind,ctx){
   const nodes=availableTools().map(tool=>tool.id).filter(Boolean);
-  const response=await fetch('/plugins/thinking-space/wish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instruction:request,kind,nodes})});
+  const response=await fetch('/plugins/thinking-space/wish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instruction:request,kind,nodes,...(ctx&&ctx.flow?{flow:ctx.flow,rev:ctx.rev}:{})})});
   const data=await response.json().catch(()=>({}));
   if(!response.ok)throw Error(data.error||('直连失败 '+response.status));
   const reply=typeof data.reply==='string'?data.reply.trim():'';
@@ -5000,7 +5081,7 @@ async function sendWish(input){
     const request=context?text+'\n\n选中的画布节点（仅接口信息）：'+JSON.stringify(context):text;
     if(wishLive){
       // 直连失败就直接报错，不再回落会话——回落会把主对话内容同步进画布。
-      assistant.text=await wishDirect(request,kind);
+      assistant.text=await wishDirect(request,kind,context);
     }else assistant.text=wishDemo(text,kind);
     const canvasPatch=wishPatchFromReply(assistant.text);
     if(canvasPatch){
