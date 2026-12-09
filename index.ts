@@ -1186,6 +1186,140 @@ export function apply(ctx: Context) {
       };
     } catch { return undefined; }
   }
+  /** 把一条技能摊成画布流程：算法跟画布页里的 skillToFlow 同一套。
+   *  保存技能时顺手写进 flows.json，这样每跑一次都抓得到「当时的画布」。 */
+  function skillFlowFromSkill(skill: any): any {
+    const steps: any[] = Array.isArray(skill?.steps) ? skill.steps : [];
+    if (!steps.length) return null;
+    const refMap: Record<string, string> = {};
+    steps.forEach((step, k) => { if (step && step.id != null) refMap[String(step.id)] = "n" + k; });
+    const remapRefs = (v: any): any => {
+      if (typeof v === "string") {
+        return v
+          .replace(/\$\{([^}.\s]+)\./g, (m: string, key: string) => (refMap[key] ? "${" + refMap[key] + "." : m))
+          .replace(/\$\{([^}\s]+)\}/g, (m: string, key: string) => (refMap[key] ? "${" + refMap[key] + "}" : m));
+      }
+      if (Array.isArray(v)) return v.map(remapRefs);
+      if (v && typeof v === "object") {
+        const out: Record<string, any> = {};
+        for (const k of Object.keys(v)) out[k] = remapRefs((v as any)[k]);
+        return out;
+      }
+      return v;
+    };
+    const index = new Map<string, number>();
+    steps.forEach((step, k) => { if (step && step.id != null) index.set(String(step.id), k); });
+    const deps: Set<number>[] = steps.map(() => new Set<number>());
+    const refFields: [number, string][][] = steps.map(() => []);
+    steps.forEach((step, k) => {
+      const params = (step && step.params) || {};
+      for (const [field, value] of Object.entries(params)) {
+        if (typeof value !== "string") continue;
+        for (const hit of value.matchAll(/\$\{([^}.\s]+)[.}]/g)) {
+          const j = index.get(String(hit[1]));
+          if (j != null && j < k) { deps[k].add(j); refFields[k].push([j, field]); }
+        }
+      }
+      if (step && step.next != null && index.has(String(step.next))) deps[index.get(String(step.next))!].add(k);
+    });
+    const depth = new Array(steps.length).fill(0);
+    for (let pass = 0; pass < steps.length; pass += 1) {
+      let moved = false;
+      steps.forEach((_, k) => {
+        for (const j of deps[k]) if (depth[k] < depth[j] + 1) { depth[k] = depth[j] + 1; moved = true; }
+      });
+      if (!moved) break;
+    }
+    const columnRows = new Map<number, number>();
+    const nodes = steps.map((step, k) => {
+      const col = depth[k];
+      const row = columnRows.get(col) || 0;
+      columnRows.set(col, row + 1);
+      return {
+        id: "n" + k,
+        type: String((step && step.tool) || "").trim(),
+        x: 36 + col * 252,
+        y: 92 + row * 148,
+        params: remapRefs((step && step.params) || {}),
+      };
+    });
+    const edges: any[] = [];
+    steps.forEach((step, k) => {
+      if (step && step.next != null && index.has(String(step.next))) edges.push(["n" + k, "n" + index.get(String(step.next)), "after"]);
+    });
+    for (let k = 0; k < steps.length; k += 1) {
+      for (const [j, field] of refFields[k]) {
+        if (!edges.some(edge => edge[0] === "n" + j && edge[1] === "n" + k && edge[2] === field)) edges.push(["n" + j, "n" + k, field]);
+      }
+    }
+    return {
+      name: String(skill.name || skill.id || "技能"),
+      nodes,
+      edges,
+      compound: skill.kind === "composite",
+      skillId: String(skill.id || ""),
+      skillRevision: Number(skill.revision || 0),
+      skillSyncedAt: new Date().toISOString(),
+    };
+  }
+  /** 画布地址：以画布子插件实际保存的端口为准；读不到才退回设置里那个。 */
+  function canvasBase(fallback: string): string {
+    try {
+      const cfg = JSON.parse(readFileSync(join(here, "sub", "canvas", "data", "config.json"), "utf8"));
+      const port = Number(cfg?.port);
+      if (Number.isInteger(port) && port > 0 && port <= 65535) return "http://127.0.0.1:" + port;
+    } catch { /* 没配置就退回设置 */ }
+    return String(fallback || "").trim().replace(/\/+$/, "");
+  }
+  /** 保存技能时把它摊到画布上：有就更新，没有就新建。失败只记日志，不挡保存。 */
+  async function syncSkillFlow(skill: any): Promise<{ ok: boolean; flowId?: string; created?: boolean }> {
+    try {
+      const built = skillFlowFromSkill(skill);
+      if (!built) return { ok: false };
+      const stored = await ctx.config.read<{ savedAt?: string; snapshot?: any }>(flowsFile);
+      const snapshot: any = stored?.snapshot && typeof stored.snapshot === "object" ? stored.snapshot : {};
+      if (!snapshot.project || typeof snapshot.project !== "object") snapshot.project = {};
+      if (!Array.isArray(snapshot.project.flows)) snapshot.project.flows = [];
+      const flows: any[] = snapshot.project.flows;
+      const at = flows.findIndex((flow: any) => flow && String(flow.skillId || "") === built.skillId);
+      let flowId: string;
+      if (at >= 0) {
+        flowId = String(flows[at].id || "");
+        // 画布上那张图可能被手工改过，只更新版本戳，不重画。
+        flows[at] = { ...flows[at], skillRevision: built.skillRevision, skillSyncedAt: built.skillSyncedAt };
+      } else {
+        flowId = "flow-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+        flows.push({ id: flowId, ...built });
+      }
+      await ctx.config.save(flowsFile, { savedAt: new Date().toISOString(), snapshot });
+      return { ok: true, flowId, created: at < 0 };
+    } catch (error) {
+      ctx.logger.warn("思维空间：技能没摊到画布上", error);
+      return { ok: false };
+    }
+  }
+
+  /** 启动时给还没有图的技能补一张。只补缺，不动画布上已有的图。 */
+  async function backfillSkillFlows() {
+    try {
+      const store = await ctx.config.read<{ skills?: any[] }>(storeFile);
+      const list = Array.isArray(store?.skills) ? store.skills : [];
+      const stored = await ctx.config.read<{ snapshot?: any }>(flowsFile);
+      const flows: any[] = Array.isArray(stored?.snapshot?.project?.flows) ? stored!.snapshot.project.flows : [];
+      const have = new Set(flows.map((flow: any) => String(flow?.skillId || "")));
+      let made = 0;
+      for (const skill of list) {
+        if (!skill || !skill.id || have.has(String(skill.id))) continue;
+        const result = await syncSkillFlow(skill);
+        if (result.ok && result.created) made += 1;
+      }
+      if (made) ctx.logger.info("思维空间：给 " + made + " 条技能补了画布图");
+    } catch (error) {
+      ctx.logger.warn("思维空间：补画布图没做成", error);
+    }
+  }
+  void backfillSkillFlows();
+
   /** 内存里只留最近 60 条；老的照样能从磁盘查回来。 */
   function trimTraces() {
     while (traces.size > 60) {
@@ -1987,9 +2121,11 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         else skills[index] = skill;
         signal?.throwIfAborted();
         await ctx.config.save(storeFile, { schemaVersion: 1, skills });
-        const base = String(settings.spaceUrl || "").trim().replace(/\/+$/, "");
+        // 保存技能顺手把它摊到画布上，这样每条技能都有一张图，跑起来才抓得到「当时的画布」。
+        const flow = await syncSkillFlow(skill);
+        const base = canvasBase(settings.spaceUrl);
         const canvasUrl = base ? base + "/?inject=" + Buffer.from(JSON.stringify(skill), "utf8").toString("base64url") : null;
-        return { status: "ok", id: skill.id, created: index < 0, revision: skill.revision, canvasUrl };
+        return { status: "ok", id: skill.id, created: index < 0, revision: skill.revision, canvasUrl, canvasFlowId: flow.ok ? flow.flowId : null };
       } catch (error) {
         return { status: "blocked", error: error instanceof Error ? error.message : "未能保存技能。" };
       }
