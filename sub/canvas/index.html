@@ -938,7 +938,7 @@ for(const [id,name,fields,output] of [
 ]){
   whaleTools[id]={id,name,plugin:'助手',category:'处理',whale:true,fields,output};
 }
-whaleTools.event_dispatch={id:'event_dispatch',name:'事件',plugin:'思维空间',category:'事件',whale:true,fields:{executor:{type:'string'},task:{type:'string'},expect:{type:'string'},timeout:{type:'number'}},output:'产物'};
+whaleTools.event_dispatch={id:'event_dispatch',name:'事件',plugin:'思维空间',category:'事件',whale:true,dynamic:true,fields:{executor:{type:'string'},task:{type:'string'},expect:{type:'string'},timeout:{type:'number'}},output:'产物'};
 function flowReferencePath(id,target,seen=new Set()){
   if(id===target)return [id];
   if(seen.has(id))return null;
@@ -1301,7 +1301,7 @@ function flowToSkillSpec(flow){
         guess:guessOutputPath(sourceTool),
       });
     }
-    return {id,tool:tool.name,plugin:tool.plugin||'',params:values,next:null};
+    return {id,tool:tool.id,...(tool.dynamic&&tool.plugin?{plugin:tool.plugin}:{}),params:values,next:null};
   });
   for(let index=0;index<chainSteps.length;index+=1)chainSteps[index].next=index+1<chainSteps.length?chainSteps[index+1].id:null;
   const skillId=String(flow.id||'').replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,64)||'canvas-skill';
