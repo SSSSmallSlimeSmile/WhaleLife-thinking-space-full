@@ -3364,17 +3364,6 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   };
   ctx.web.api("/plugins/thinking-space/skill-rerun", skillRerunHandler);
 
-  ctx.web.page("/plugins/thinking-space/groups", async (_req: any, res: any) => {
-    try {
-      const body = readFileSync(join(here, "sub", "canvas", "groups.html"), "utf8");
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-      res.end(body);
-    } catch (error) {
-      res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end(error instanceof Error ? error.message : String(error));
-    }
-  }, { title: "事件组", navigation: false });
-
   ctx.web.api("/plugins/thinking-space/publish", async (req: any, res: any) => {
     const json = (status: number, body: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
