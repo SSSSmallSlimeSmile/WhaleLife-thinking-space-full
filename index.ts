@@ -3272,13 +3272,56 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const form = await readPayload(req, 65536);
       const instruction = String(form.get("instruction") ?? "").trim();
       const kind = String(form.get("kind") ?? "flow").trim() || "flow";
+      const nodesRaw = String(form.get("nodes") ?? "").trim();
+      let allowed: Set<string> | null = null;
+      if (nodesRaw) {
+        try {
+          const arr = JSON.parse(nodesRaw);
+          if (Array.isArray(arr)) allowed = new Set(arr.map((x: any) => String(x)).filter(Boolean));
+        } catch { /* 解析不了就当没给，退回只查字符串 */ }
+      }
       if (!instruction) throw new Error("没有收到许愿内容。");
       if (instruction.length > 16000) throw new Error("许愿内容太长了（" + instruction.length + " 字，上限 16000）。");
-      const reply = await callLlm({
-        prompt: instruction,
-        max_tokens: 2000,
-        system: "你是 WhaleLife 画布助手。严格按用户给出的格式回复，只给建议和 fenced JSON 草稿，不调用工具、不改文件、不发送外部消息。",
-      });
+      const WISH_SYSTEM = [
+        "你是 WhaleLife 画布的许愿助手。不调用工具、不改文件、不安装插件、不发送外部消息。",
+        "输出规则，必须遵守：",
+        "1. 只输出一个 fenced JSON 代码块，围栏开头写 wish-draft，只写这一个代码块。",
+        "2. 代码块之外最多一句说明；代码块之后不要写任何解释、不要重复内容。",
+        "3. 不要输出 task_plan、计划列表、markdown 标题或其它结构。",
+        "4. JSON 必须可直接解析，顶层字段如下：kind（固定为 \"" + kind + "\"）、name（不超过 40 字），flow/compound 还要 steps 数组。",
+        "5. flow/compound 的每个 step 写成 {\"type\":\"工具 id\",\"value\":\"可选示例\",\"params\":{}}，接上一步时加 \"link\":\"字段名或 default\"。不要用 node/args/output 这类字段名。",
+        "6. 最多 8 步。",
+      ].join("\n");
+      const draftRe = /```wish-draft[^\n\r]*[\r\n]+([\s\S]*?)```/;
+      const draftOk = (text: string): boolean => {
+        const m = text.match(draftRe);
+        if (!m) return false;
+        try {
+          const o = JSON.parse(m[1] as string);
+          if (!o || o.kind !== kind) return false;
+          if (!Array.isArray(o.steps) || !o.steps.length || o.steps.length > 8) return false;
+          return o.steps.every((step: any) => {
+            if (!step || typeof step.type !== "string" || !step.type.trim()) return false;
+            return allowed ? allowed.has(step.type) : true;
+          });
+        } catch { return false; }
+      };
+      let reply = await callLlm({ prompt: instruction, max_tokens: 2000, system: WISH_SYSTEM });
+      if (kind !== "chat" && !draftOk(reply.data.text)) {
+        const retry = await callLlm({
+          prompt: instruction
+            + "\n\n上次回复没通过格式检查（多半是 steps 里的 type 不是已有节点）。"
+            + "这次只输出一个以 ```wish-draft 开头的代码块，顶层必须有 kind=\"" + kind + "\"，steps 每项用 type/params/link 字段，前后不要解释。"
+            + (allowed ? "\nsteps[].type 只能从这里选，逐个原样抄：" + [...allowed].join(" ") : ""),
+          max_tokens: 2000,
+          system: WISH_SYSTEM,
+        });
+        if (draftOk(retry.data.text)) reply = retry;
+        else {
+          const head = String(retry.data.text).slice(0, 400);
+          return send(502, { error: "模型两次都没给出合规的 wish-draft。原文开头：" + head, model: retry.data.model });
+        }
+      }
       send(200, { reply: reply.data.text, model: reply.data.model, kind });
     } catch (error) {
       send(502, { error: error instanceof Error ? error.message : "许愿失败。" });

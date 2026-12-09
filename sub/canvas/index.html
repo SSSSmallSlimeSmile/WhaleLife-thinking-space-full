@@ -1392,6 +1392,8 @@ function outputPort(tool){
   if(!tool.whale&&!tool.dynamic&&tool.outputSchema&&tool.outputSchema.type)return {label:tool.output,role:portRoles[tool.output],type:tool.outputSchema.type};
   const mockOutputs={
     input_text:['text','string'],pick_first_url:['url','string'],surf_search:['search-result','object'],
+    // 新的搜索类工具输出同样是搜索结果，标上角色才能接 pick_first_url。
+    search_web:['search-result','object'],search_vertical:['search-result','object'],search_read:['text','string'],
     surf_read:['text','string'],comfy_generate:['text','string'],qq_group_input:['message','object'],
     kan_prompt:['text','string'],kan_compose:['text','string'],kan_vision:['image','object'],
     display_image_placeholder:['image','object'],model_prompt:['text','string'],parse_demo_image:['path','string'],search_prompt_adapter:['text','string'],
@@ -4604,27 +4606,34 @@ function applyWishPatch(patch){
   persist();render();
   return {flow:flow.id,touched,deltas:deltaByNode};
 }
+let wishDraftWhy='';
 function wishDraftFromReply(text,kind){
+  wishDraftWhy='';
   const match=text.match(/```wish-draft[^\n\r]*[\r\n]+([\s\S]*?)```/);
-  if(!match)return null;
+  if(!match){wishDraftWhy='回复里没有 wish-draft 代码块';return null;}
   let result;
-  try{result=JSON.parse(match[1]);}catch{return null;}
-  if(!result||result.kind!==kind||typeof result.name!=='string'||!result.name.trim()||result.name.trim().length>40)return null;
+  try{result=JSON.parse(match[1]);}catch{wishDraftWhy='草稿不是合法 JSON（可能被截断）';return null;}
+  if(!result||result.kind!==kind){wishDraftWhy='kind 不是 '+kind;return null;}
+  if(typeof result.name!=='string'||!result.name.trim()||result.name.trim().length>40){wishDraftWhy='name 缺失或超过 40 字';return null;}
   const name=result.name.trim();
   if(kind==='event'||kind==='tool'){
     const label=value=>typeof value==='string'?value.trim().slice(0,32):'';
     return {kind,name,input:label(result.input),output:label(result.output)||'模拟结果'};
   }
-  if(!Array.isArray(result.steps)||!result.steps.length||result.steps.length>8)return null;
+  if(!Array.isArray(result.steps)||!result.steps.length||result.steps.length>8){wishDraftWhy='steps 数量不在 1–8';return null;}
   const steps=[];
   for(const item of result.steps){
-    if(!item||typeof item.type!=='string')return null;
+    if(!item||typeof item.type!=='string'){wishDraftWhy='第 '+(steps.length+1)+' 步缺 type';return null;}
     const tool=getTool(item.type);
-    if(!tool||(tool.functionRef&&kind!=='compound'))return null;
+    if(!tool||(tool.functionRef&&kind!=='compound')){wishDraftWhy='第 '+(steps.length+1)+' 步的类型「'+item.type+'」不在画布节点里';return null;}
     const ports=inputPorts(tool);
     const link=typeof item.link==='string'?item.link:null;
-    const port=link==='default'?ports.find(port=>port.field===undefined):ports.find(port=>port.field===link);
-    if(link&&(!steps.length||!port||!matchingPort(outputPort(getTool(steps.at(-1).type)),port)))return null;
+    // link=default 时先找无名输入口；没有就退回「只有一个输入口」的那个。
+    // 模型常把单端口工具写成 default，认死理会把整份草稿判废。
+    const port=link==='default'
+      ?(ports.find(port=>port.field===undefined)??ports[0])
+      :ports.find(port=>port.field===link);
+    if(link&&(!steps.length||!port||!matchingPort(outputPort(getTool(steps.at(-1).type)),port))){wishDraftWhy='第 '+(steps.length+1)+' 步 link 接不上上一步的输出（'+item.type+(link==='default'?'':' / '+link)+'）';return null;}
     const params=Object.fromEntries(ports.flatMap(({field})=>{
       if(!field||!item.params||!Object.hasOwn(item.params,field))return [];
       const value=item.params[field];
@@ -4658,10 +4667,12 @@ function wishInstruction(text,kind){
   if(kind==='chat')return text;
   const entries=[...availableTools(),...(kind==='compound'?flows.map(flow=>functionTool(flow.id)):[])];
   // 目录用紧凑写法：只要工具 id 和输入字段名，够拼 link 就行。整份 JSON 有 1.3 万字符，发出去会撞「1–16000 字」的上限。
+  const WHALE_NOTE={pick_first_url:'取第一条结果的链接'};
   const catalog=entries.map(tool=>{
     const ins=inputPorts(tool).map(port=>port.field).filter(Boolean);
     const head=tool.functionRef?'函数'+tool.name:tool.id;
-    return head+(ins.length?'('+ins.join(',')+')':'');
+    const body=head+(ins.length?'('+ins.join(',')+')':'');
+    return WHALE_NOTE[tool.id]?body+'＝'+WHALE_NOTE[tool.id]:body;
   });
   const CATALOG_LIMIT=6000;
   let catalogText=catalog.join(' ');
@@ -4672,6 +4683,7 @@ function wishInstruction(text,kind){
     'flow/compound 使用 {"kind":"'+kind+'","name":"名称","steps":[{"type":"已有节点 ID","value":"可选示例文本","params":{}},{"type":"已有节点 ID","link":"输入字段名"}]}。link 只连接上一节点的输出，旧式单输入口用 default。最多 8 步，类型需匹配。',
     '可用节点（写成 工具id(输入字段)）：'+catalogText,
 '若要改画布，正文之后再附一个 wish-patch fenced JSON：{"rev":"上一轮节点信息里的 rev 原样抄","flow":"流程 id","set":[{"node":"id","params":{}}],"add":[{"id":"新id","type":"工具id","params":{}}],"remove":["id"],"connect":[{"from":"id","to":"id"}]}。rev 对不上就会被拒绝，这是为了防止覆盖用户刚做的改动。',
+    '7. 按需求逐步落实，不要跳过中间环节（例如「读第一条」要先取第一条的结果再读）。',
     '用户需求：'+text,
   ].join('\n');
 }
@@ -4739,7 +4751,6 @@ function startWishSync(){
     if(!shown){wishPaneShown=false;return;}
     if(wishPaneShown)return;
     wishPaneShown=true;
-    void syncRecentChat();
   };
   document.addEventListener('visibilitychange',kick);
   if(window.MutationObserver&&wishPanel)
@@ -4747,7 +4758,8 @@ function startWishSync(){
   kick();
 }
 async function wishDirect(request,kind){
-  const response=await fetch('/plugins/thinking-space/wish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instruction:request,kind})});
+  const nodes=availableTools().map(tool=>tool.id).filter(Boolean);
+  const response=await fetch('/plugins/thinking-space/wish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instruction:request,kind,nodes})});
   const data=await response.json().catch(()=>({}));
   if(!response.ok)throw Error(data.error||('直连失败 '+response.status));
   const reply=typeof data.reply==='string'?data.reply.trim():'';
@@ -4987,10 +4999,8 @@ async function sendWish(input){
   try{
     const request=context?text+'\n\n选中的画布节点（仅接口信息）：'+JSON.stringify(context):text;
     if(wishLive){
-      let direct='';
-      try{direct=await wishDirect(request,kind);}
-      catch(error){console.warn('直连许愿失败，回退会话：',error&&error.message);}
-      assistant.text=direct||await wishAgent(request,kind,chunk=>{assistant.text=chunk;drawWish();});
+      // 直连失败就直接报错，不再回落会话——回落会把主对话内容同步进画布。
+      assistant.text=await wishDirect(request,kind);
     }else assistant.text=wishDemo(text,kind);
     const canvasPatch=wishPatchFromReply(assistant.text);
     if(canvasPatch){
@@ -5010,7 +5020,7 @@ async function sendWish(input){
       }
     }else if(wishPatchRe.test(assistant.text))wishMessages.push({role:'error',text:'画布改动没有应用：patch 不是合法 JSON。'});
     if(kind!=='chat')wishDraft=wishDraftFromReply(assistant.text,kind);
-    if(kind!=='chat'&&!wishDraft)wishMessages.push({role:'error',text:'这次回复没有可用的画布草稿。可以请助手调整后再试。'});
+    if(kind!=='chat'&&!wishDraft)wishMessages.push({role:'error',text:'这次回复没有可用的画布草稿：'+(wishDraftWhy||'原因不明')+'。可以请助手调整后再试。'});
   }catch(error){assistant.role='error';assistant.text=error.message;if(!input.value)input.value=text;}
   finally{wishPending=false;if(wishPanel.hidden)wishUnread++;updateWishLauncher();syncWishContext();drawWish();}
 }
@@ -5042,7 +5052,7 @@ function initWish(){
   if(!wishHeader||!wishPanel)return;
   const status=wishPanel.querySelector('#wish-status');
   status.textContent=wishLive?'连接本机 WhaleLife · 使用当前会话':'当前为网页模拟';
-  void syncRecentChat();
+  // 不再自动同步主会话：画布只收许愿面板自己的内容，避免主对话混进来。
   startWishSync();
   wishPanel.querySelector('#wish-connection').hidden=wishLive;
   wishPanel.querySelector('#wish-password-row').hidden=true;
