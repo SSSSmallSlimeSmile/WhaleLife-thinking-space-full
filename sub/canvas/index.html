@@ -415,6 +415,9 @@ button.market-entry{background:transparent}
 .rg-cv-node.failed{border-left-color:var(--rg-failed)}
 .rg-cv-node.uncertain{border-left-color:var(--rg-uncertain)}
 .rg-cv-node.skipped,.rg-cv-node.miss{border-left-color:var(--rg-skipped);opacity:.62}
+.rg-cv-node.running{border-left-color:var(--rg-ok);opacity:1;box-shadow:0 0 0 2px color-mix(in srgb,var(--rg-ok) 28%,transparent);animation:rgCvPulse 1.1s ease-in-out infinite}
+.rg-cv-node.running .rg-cv-mark{color:var(--rg-ok)}
+@keyframes rgCvPulse{0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--rg-ok) 28%,transparent)}50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--rg-ok) 10%,transparent)}}
 .rg-cv-node .rg-cv-name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rg-cv-node .rg-cv-plug{font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rg-cv-node .rg-cv-mark{position:absolute;top:6px;right:7px;font-size:11px;font-weight:700;line-height:1}
@@ -2699,13 +2702,32 @@ function rgCanvas(g) {
   const byId = {};
   (g.events || []).forEach(ev => { byId[ev.id] = ev; });
   const MARK = { ok: '✓', failed: '✗', uncertain: '?', skipped: '–' };
+  // live 的组：第一个「没跑到」的节点就是此刻正在跑的那步——前面的都做完了，后面的还没轮到。
+  let runningId = null;
+  if (g.live) {
+    // 后端在 trace 里标好了正在跑的那一格，优先用它。
+    const marked = nodes.find(n => n.status === 'running');
+    if (marked) runningId = marked.id;
+    else {
+      // 老 trace 没标：第一个「没跑到」的节点就是此刻正在跑的那步。找不到就当没有。
+      for (const n of nodes) {
+        const ev0 = byId[n.id];
+        const st0 = n.status || (ev0 ? (ev0.status || 'ok') : 'miss');
+        if (st0 === 'miss') { runningId = n.id; break; }
+        if (st0 === 'failed' || st0 === 'uncertain') break;
+      }
+    }
+  }
   const nodeHtml = nodes.map(n => {
     // 后端记快照时已经按顺序把这次的实际状态写到节点上了；老快照没有就回落到按 id 对事件。
     const ev = byId[n.id];
-    const st = n.status || (ev ? (ev.status || 'ok') : 'miss');
+    let st = n.status || (ev ? (ev.status || 'ok') : 'miss');
+    const isRunning = runningId === n.id;
+    if (isRunning) st = 'running';
+    const mark = isRunning ? '⋯' : (MARK[st] || '');
     const p = pos[n.id];
     return '<div class="rg-cv-node ' + safe(st) + '" style="left:' + p.x + 'px;top:' + p.y + 'px" title="' + safe((ev && ev.ms != null ? rgFmt(ev.ms) + ' · ' : '') + rgStatusCN(st)) + '">' +
-      '<span class="rg-cv-mark">' + (MARK[st] || '') + '</span>' +
+      '<span class="rg-cv-mark">' + mark + '</span>' +
       '<div class="rg-cv-name" title="' + safe(n.name) + '">' + safe(n.name) + '</div>' +
       (n.plugin ? '<div class="rg-cv-plug">' + safe(n.plugin) + '</div>' : '') +
       '</div>';

@@ -1328,24 +1328,29 @@ export function apply(ctx: Context) {
       traces.delete(first);
     }
   }
+  /** 把跑过的步骤状态刷到画布快照的节点上。
+   *  节点 id（n0 起）和技能步骤 id（n1 起）不同源，先试 id，再按位置兜底——技能摊到画布上就是按步骤顺序生成的。
+   *  runningIndex 给了就把那一格标成「正在跑」，让运行记录里的画布能看出走到哪了。 */
+  function paintCanvasStatuses(canvas: any, steps: StepResult[], runningIndex?: number | null) {
+    if (!canvas || !Array.isArray(canvas.nodes)) return;
+    const ordered = [...canvas.nodes].sort((a: any, b: any) => (a.x ?? 0) - (b.x ?? 0) || (a.y ?? 0) - (b.y ?? 0));
+    ordered.forEach((n: any, i: number) => {
+      const byId = steps.find(s => s.id === n.id);
+      const pair = byId || steps[i];
+      if (!pair) { n.status = "miss"; return; }
+      n.status = pair.status || "ok";
+      if (!n.plugin && pair.plugin) n.plugin = pair.plugin;
+    });
+    if (runningIndex == null) return;
+    const at = ordered[runningIndex];
+    if (at && at.status === "miss") at.status = "running";
+  }
   function remember(id: string, value: RunResult) {
     if (!value.canvas) {
       const snap = captureCanvas(value.skill);
       if (snap) value.canvas = snap;
     }
-    // 画布节点的 id（n0 起）和技能步骤的 id（n1 起）不同源，按 id 对不上。
-    // 顺序是对的——技能摊到画布上就是按步骤顺序生成的。所以：先试 id，再按位置兜底。
-    if (value.canvas) {
-      const steps = value.steps || [];
-      const ordered = [...value.canvas.nodes].sort((a, b) => (a.x ?? 0) - (b.x ?? 0) || (a.y ?? 0) - (b.y ?? 0));
-      ordered.forEach((n, i) => {
-        const byId = steps.find(s => s.id === n.id);
-        const pair = byId || steps[i];
-        if (!pair) { n.status = "miss"; return; }
-        n.status = pair.status || "ok";
-        if (!n.plugin && pair.plugin) n.plugin = pair.plugin;
-      });
-    }
+    paintCanvasStatuses(value.canvas, value.steps || [], null);
     traces.delete(id);
     traces.set(id, value);
     persistTrace(id, value);
@@ -2387,11 +2392,16 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       let lastStatus: RunStatus = "ok";
       // 运行中就把当前进度写进 traces（覆盖同一个 runId 文件）：
       // 组里能看见跑到哪一步，不用等整条链跑完。画布快照跑完才抓，这里沿用旧的。
+      let runningIndex = 0;
       const liveSnapshot = () => {
         try {
           const prior = traces.get(runId);
+          // 画布深拷贝再重绘：正在跑的那一格标出来，且别改到 prior 里那份。
+          // 头一次跑这条技能时 prior 里没有图：现抓一张，否则运行中看不见「正在跑」标在哪。
+          const canvas = prior?.canvas ? JSON.parse(JSON.stringify(prior.canvas)) : (captureCanvas(skill.id) || null);
+          if (canvas) paintCanvasStatuses(canvas, steps, runningIndex);
           const snap: RunResult = { status: lastStatus, runId, skill: skill.id, steps: [...steps],
-            ...(wish ? { wish } : {}), live: true, ...(prior?.canvas ? { canvas: prior.canvas } : {}) };
+            ...(wish ? { wish } : {}), live: true, ...(canvas ? { canvas } : {}) };
           traces.delete(runId);
           traces.set(runId, snap);
           persistTrace(runId, snap);
@@ -2401,6 +2411,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const track = (r: StepResult) => { steps.push(r); liveSnapshot(); return r; };
       liveSnapshot();
       for (const step of skill.steps) {
+        liveSnapshot();
+        runningIndex += 1;
         if (session.signal?.aborted) { lastStatus = "uncertain"; break; }
         // when：条件不满足就跳过这一步，后面的步骤照常跑（不是中断）。
         // 条件里用到 item/index 的，得等 foreach 展开后在每一项上判。
