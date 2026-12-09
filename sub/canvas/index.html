@@ -382,6 +382,9 @@ button.market-entry{background:transparent}
 .le-by{padding:1px 6px;border-radius:99px;border:1px solid currentColor;color:var(--le-c,#8a94a3);opacity:.9}
 .le-card .le-stale{color:var(--rg-uncertain)}
 .le-empty{padding:22px 4px;opacity:.6;font-size:13px}
+/* ---- 事件组 / 运行记录 合并后的分段标题 ---- */
+.le-sec{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:22px 0 10px;padding-top:16px;border-top:1px solid rgba(127,127,127,.22)}
+.le-sec h2{font-size:14px;font-weight:600;margin:0}
 /* ---- 运行记录（L1 事件组）---- */
 .rg-wrap{max-width:1180px;margin:0 auto;padding:20px clamp(12px,3vw,32px) 60px;
   --rg-ok:#0D9488;--rg-failed:#C93B32;--rg-uncertain:#D97706;--rg-skipped:#9CA3AF;--rg-blocked:#5B708B;--rg-track:var(--base)}
@@ -727,7 +730,6 @@ const libraryTabs=new Map([
   ['function-library','功能库'],
   ['compound-library','复合功能库'],
   ['skill-library','技能组'],
-  ['run-groups','运行记录'],
   ['live-events','事件组'],
 ]);
 let hostSkills=null,hostSkillMeta=null,syncingHostSkills=false,hostSkillsTried=false;
@@ -2925,11 +2927,12 @@ function rgSelectNode(gid, key, nodeId, refocusNodeId) {
   if (d) requestAnimationFrame(() => { try { d.scrollIntoView({ block: 'nearest' }); } catch {} });
 }
 function repaintRunGroups() {
-  if (active !== 'run-groups' || !main.querySelector('.rg-wrap')) return;
+  if (active !== 'run-groups' && active !== 'live-events') return;
+  if (!main.querySelector('[data-rg-root]')) return;
   const y = window.scrollY;
   const root = main.querySelector('.rg-wrap .rg-root');
   if (root) root.innerHTML = rgBody();
-  const meta = main.querySelector('.rg-meta');
+  const meta = main.querySelector('[data-rg-meta]');
   if (meta) meta.textContent = rgState.meta;
   rgSyncWhyButtons();
   window.scrollTo(0, y);
@@ -3017,10 +3020,17 @@ function renderEvents(){
   main.innerHTML='<section class="rg-wrap le-wrap"><div class="rg-bar"><h1>事件组</h1>' +
     '<span class="rg-meta" data-le-meta>'+safe(leState.meta)+'</span>' +
     '<button type="button" data-le-refresh>刷新</button>' +
-    '<span class="rg-sub">此刻正在跑的事：派出去的、本机手上的，都在这里。超过 5 分钟没动静的标「可能已死」。</span></div>' +
-    '<div class="le-row" data-le-row></div></section>';
+    '<span class="rg-sub">上面是此刻正在跑的事（超过 5 分钟没动静的标「可能已死」）；下面每一组是一次已经发生的事，展开看每一步。</span></div>' +
+    '<div class="le-row" data-le-row></div>' +
+    '<div class="le-sec"><h2>已发生的事件组</h2>' +
+    '<span class="rg-meta" data-rg-meta>'+safe(rgState.meta)+'</span>' +
+    '<button type="button" data-rg-refresh>刷新</button>' +
+    '<span class="rg-sub">点一组展开它的事件，点一次事件看它吃了什么、回了什么。</span></div>' +
+    '<div class="rg-root" data-rg-root>'+rgBody()+'</div></section>';
   main.querySelector('[data-le-refresh]').addEventListener('click',()=>leLoad());
-  lePaint();leLoad();
+  bindRunGroupEvents();
+  rgSyncWhyButtons();
+  lePaint();leLoad();loadRunGroups();
   if(leTimer)clearInterval(leTimer);
   leTimer=setInterval(()=>{
     if(active!=='live-events'||!main.querySelector('[data-le-row]')){clearInterval(leTimer);leTimer=null;return;}
@@ -3028,14 +3038,15 @@ function renderEvents(){
     leLoad();
   },1000);
 }
-function renderRunGroups() {
-  main.innerHTML = '<section class="rg-wrap"><div class="rg-bar"><h1>运行记录</h1>' +
-    '<span class="rg-meta">' + safe(rgState.meta) + '</span>' +
+function rgHeaderHtml() {
+  return '<div class="rg-bar"><h1>运行记录</h1>' +
+    '<span class="rg-meta" data-rg-meta>' + safe(rgState.meta) + '</span>' +
     '<button type="button" data-rg-refresh>刷新</button>' +
-    '<span class="rg-sub">展开一组看每次工具调用；点一次调用看它吃了什么、回了什么。</span></div>' +
-    '<div class="rg-root">' + rgBody() + '</div></section>';
-  rgSyncWhyButtons();
-  main.querySelector('.rg-wrap').addEventListener('click', e => {
+    '<span class="rg-sub">展开一组看每次工具调用；点一次调用看它吃了什么、回了什么。</span></div>';
+}
+function bindRunGroupEvents() {
+  const root = main.querySelector('.rg-wrap') || main;
+  root.addEventListener('click', e => {
     const whyBtn = e.target.closest('[data-rg-why]');
     if (whyBtn) {
       const gid = whyBtn.getAttribute('data-rg-why');
@@ -3148,7 +3159,7 @@ function renderRunGroups() {
       repaintRunGroups();
     }
   });
-  main.querySelector('.rg-wrap').addEventListener('keydown', e => {
+  root.addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const cvn = e.target.closest('[data-rg-cvnode]');
     if (!cvn) return;
@@ -3156,14 +3167,22 @@ function renderRunGroups() {
     const gp = cvn.closest('.rg-group');
     rgSelectNode(gp && gp.getAttribute('data-rg-group'), cvn.getAttribute('data-rg-evkey') || cvn.getAttribute('data-rg-cvnode'), cvn.getAttribute('data-rg-cvnode'), cvn.getAttribute('data-rg-cvnode'));
   });
+}
+function renderRunGroups() {
+  main.innerHTML = '<section class="rg-wrap">' + rgHeaderHtml() + '<div class="rg-root" data-rg-root>' + rgBody() + '</div></section>';
+  rgSyncWhyButtons();
+  bindRunGroupEvents();
   loadRunGroups();
 }
 setInterval(function () {
-  if (document.hidden || active !== 'run-groups') return;
+  if (document.hidden) return;
+  if (active !== 'run-groups' && active !== 'live-events') return;
+  if (!main.querySelector('[data-rg-root]')) return;
   loadRunGroups();
 }, 5000);
 
 function render(){
+  if (active === 'run-groups') active = 'live-events';
   parkWishPanel();
   tabs.innerHTML = [...libraryTabs].map(([id,label])=>`<button data-tab="${id}">${label}</button>`).join('')+open.map(id=>{
     const flow=flows.find(item=>item.id===id);
