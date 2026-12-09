@@ -30,6 +30,12 @@ main>.toolbar{margin:0 clamp(12px,3vw,44px);padding:23px 0 15px;border:0}
 .board{background-image:radial-gradient(var(--grid) 1px,transparent 1px)}
 .node{border-color:var(--node-line);border-radius:12px;box-shadow:0 4px 14px var(--node-shadow)}
 .node.selected{border-color:var(--accent);box-shadow:0 0 0 2px var(--selection)}
+.node.node-event{--ev:#8b93a7;--category-color:var(--ev);background:linear-gradient(90deg,color-mix(in srgb,var(--ev) 9%,transparent),transparent 46%)}
+.node.node-event .node-head .symbol{color:var(--ev)!important;font-weight:700}
+.node.node-event.ev-marvis{--ev:#a855f7}
+.node.node-event.ev-codex{--ev:#0ea5e9}
+.node.node-event.ev-antigravity{--ev:#f59e0b}
+.node.node-event.ev-unset{border-inline-start-style:dashed}
 .node-head{background:var(--hover);border-radius:11px 11px 0 0}
 .node-head button{background:transparent}
 .node input{background:var(--field)}
@@ -1689,8 +1695,11 @@ function whaleNode(node,tool,view){
   const tally=new Map();
   inputs.forEach(port=>{if(port?.type!==undefined)tally.set(port.type,(tally.get(port.type)||0)+1);});
   const majority=[...tally.entries()].sort((a,b)=>b[1]-a[1])[0]?.[0];
-  return `<section data-node-kind="${nodeClass(tool)}" class="node ${view.selected===node.id?'selected':''} ${issue?(catalogMode==='off'?'node-unavailable':'node-invalid'):''}" data-node="${node.id}" style="--node-w:${nodeWidth(tool)}px;left:${node.x}px;top:${node.y}px">
-    <div class="node-head"><span class="symbol">◇</span><strong>${safe(tool.name)}</strong>${node.type==='qq_group_output'?'<span class="node-action-tag">发送消息</span>':''}<button data-action="detail" aria-label="节点详情">⋯</button></div>
+  const isEvent=tool.id==='event_dispatch';
+  const evExec=isEvent?String((node.params&&node.params.executor)||'').trim():'';
+  const evMeta=isEvent?({marvis:['小马','◆','ev-marvis'],codex:['前辈','▲','ev-codex'],antigravity:['Gemini','✦','ev-antigravity']}[evExec]||['待定','○','ev-unset']):null;
+  return `<section data-node-kind="${nodeClass(tool)}" class="node ${view.selected===node.id?'selected':''}${isEvent?' node-event '+evMeta[2]:''} ${issue?(catalogMode==='off'?'node-unavailable':'node-invalid'):''}" data-node="${node.id}" style="--node-w:${nodeWidth(tool)}px;left:${node.x}px;top:${node.y}px">
+    <div class="node-head"><span class="symbol">${isEvent?evMeta[1]:'◇'}</span><strong>${isEvent?'事件 · '+evMeta[0]:safe(tool.name)}</strong>${node.type==='qq_group_output'?'<span class="node-action-tag">发送消息</span>':''}<button data-action="detail" aria-label="节点详情">⋯</button></div>
     ${portSummary(inputs,output?[output]:[],true)}
     ${tool.contract?`<div class="node-meta">${safe(tool.plugin)} · ${tool.contract.danger}${tool.id==='chime_test'?' · 播放声音':''}</div>`:''}
     ${issue?`<div class="node-meta">${safe(issue)}</div>`:''}${contractFor(tool)?`<div class="node-meta" title="静态契约核实状态">${safe(contractConfidence[contractFor(tool).verify])}</div>`:''}
