@@ -2331,7 +2331,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const wanted = Number(args?.timeout);
       const seconds = Number.isFinite(wanted) && wanted > 0 ? Math.min(wanted, 600) : 180;
       const out = (ok: boolean, summary: string, error: string | null, artifacts: any[] = []) =>
-        ({ ok, summary, artifacts, error, ms: Date.now() - started });
+        // 失败时补 status:"error"：技能执行器按 output.status 认业务失败，否则这一步会被当成功、
+        // 下游只报「上游没有产出数据」，真正的原因就被埋掉了。
+        ({ ok, summary, artifacts, error, ms: Date.now() - started, ...(ok ? {} : { status: "error" as const }) });
       if (!task) return out(false, "", "task 是空的，没东西可派。");
       const prompt = expect ? task + "\n\n完成标准：" + expect : task;
       const routes: Record<string, { tool: string; label: string; args: Record<string, unknown> }> = {
@@ -2398,7 +2400,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
             const tail = body.length > 800 ? body.slice(-800) : body;
             return out(true, tail, null, [{ kind: "text", text: tail }]);
           }
-          return out(false, "", "前辈还在跑（run_id=" + runId + "），等了 " + seconds + " 秒没等到。稍后用 codex_tail 取。");
+          // 没等到 ≠ 失败：那边可能还在跑，重放等于又派一遍活。执行器按消息判 uncertain。
+          // 不能在这里抛：抛出去的 Error 会打穿插件 RPC，宿主当进程级错误把整个插件卸掉（实测过）。
+          return out(false, "", "没等到：前辈还在跑（run_id=" + runId + "），等了 " + seconds + " 秒还没回来。稍后用 codex_tail 取。");
         }
         const raw: any = await withTimeout(
           // 外层这个节点本身是 ask，用户已经确认过一次；这里把那次确认转发给被派的工具，
@@ -2427,6 +2431,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         const clipped = clean.slice(0, 400);
         return out(true, clipped, null, [{ kind: "text", text: clipped }]);
       } catch (error) {
+        // 同上：一律包成结构化回执，绝不往外抛。
         return out(false, "", error instanceof Error ? error.message : String(error));
       } finally {
         if (taskId) {
@@ -2914,14 +2919,16 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
             if (smelled) {
               const message = typeof smelled === "string" ? smelled
                 : [smelled?.code, smelled?.message].filter(Boolean).join("：") || "工具返回了业务错误。";
+              // 「没等到」不是确定失败：对面可能还在跑，重放等于又派一遍活。记 uncertain，别记 failed。
+              const unsure: RunStatus = /没等到|超时|还在跑|结果未知/.test(message) ? "uncertain" : "failed";
               if (!dependents(skill, step.id).length) {
                 track({ id: tag, tool: step.tool, plugin: step.plugin, status: "skipped", elapsedMs, input, output: null,
                   error: message, ...(attempts.length ? { attempts } : {}) });
                 lastStatus = "skipped";
                 continue;
               }
-              track({ id: tag, tool: step.tool, plugin: step.plugin, status: "failed", elapsedMs, input, output: null, error: message, ...(attempts.length ? { attempts } : {}) });
-              lastStatus = "failed";
+              track({ id: tag, tool: step.tool, plugin: step.plugin, status: unsure, elapsedMs, input, output: null, error: message, ...(attempts.length ? { attempts } : {}) });
+              lastStatus = unsure;
               stepBroke = true;
               break;
             }
