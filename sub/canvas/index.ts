@@ -32,6 +32,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const pagePath = "/plugins/thinking-space/canvas/";
 const actionPath = "/plugins/thinking-space/canvas/action";
 const settingsPath = "/plugins/thinking-space/canvas/settings";
+const chatLinkPath = "/plugins/thinking-space/canvas/chat-link";
 const scriptName = "whalelife-workbench.cjs";
 
 const DEFAULTS = {
@@ -51,6 +52,10 @@ const DEFAULTS = {
    * 不猜端口、不读宿主的 config/config.json：地址由用户在设置页确认一次。
    */
   upstreamUrl: "",
+  /** 画布里聊天接到哪个会话：current 跟随主窗口 / session 固定一个 / none 不接入。 */
+  chatLinkMode: "current" as "current" | "session" | "none",
+  /** chatLinkMode=session 时用的会话 id。 */
+  chatLinkSession: "",
 };
 type Config = typeof DEFAULTS;
 
@@ -130,6 +135,8 @@ export async function apply(ctx: Context) {
         stopWithSpace: saved?.stopWithSpace !== false,
         ownerToken: typeof saved?.ownerToken === "string" ? saved.ownerToken.trim() : "",
         upstreamUrl: normalizeUrl(saved?.upstreamUrl),
+        chatLinkMode: saved?.chatLinkMode === "session" || saved?.chatLinkMode === "none" ? saved.chatLinkMode : "current",
+        chatLinkSession: typeof saved?.chatLinkSession === "string" && /^[A-Za-z0-9_-]{0,80}$/.test(saved.chatLinkSession) ? saved.chatLinkSession : "",
       };
     } catch { /* 读不到就用默认 */ }
     // 归属标识要跨重载存活：重载后 canvasHostPid 没了，但进程还是这个实例拉起来的。
@@ -382,9 +389,52 @@ export async function apply(ctx: Context) {
     <label class="check" style="margin-top:18px"><input type="checkbox" name="stopWithSpace"${current.stopWithSpace ? " checked" : ""}><span>思维空间停掉时，画布一起收掉</span></label>
     <p class="muted">默认勾。勾着时停用思维空间会顺手停掉画布进程；不勾就各停各的，画布会一直挂到宿主退出或你手动停。</p>
 
+    <div class="field">画布里的聊天接到哪个会话</div>
+    <select name="chatLinkMode" id="chat-link-mode">
+      <option value="current"${cfg.chatLinkMode === "current" ? " selected" : ""}>跟随主窗口当前会话</option>
+      <option value="session"${cfg.chatLinkMode === "session" ? " selected" : ""}>固定接一个会话</option>
+      <option value="none"${cfg.chatLinkMode === "none" ? " selected" : ""}>不接入（不读上文、不写历史）</option>
+    </select>
+    <p class="muted" style="margin-top:6px">默认跟随：画布里说什么，就等于在主窗口当前那个会话里说，历史、记忆、上下文都共用。选「固定接一个会话」时下面这份列表才生效，画布会一直写进那一个会话，中途主窗口切走也不跟着变。选「不接入」这一轮不写历史、不记记忆，每次都是从零开始——没有上文，也翻不到刚才聊过什么。</p>
+    <select name="chatLinkSession" id="chat-link-session" data-saved="${escape(cfg.chatLinkSession)}" style="margin-top:8px">
+      <option value="${escape(cfg.chatLinkSession)}">${escape(cfg.chatLinkSession || "— 先选一个会话 —")}</option>
+    </select>
+
     <p style="margin-top:16px"><button class="primary" type="submit">保存设置</button></p>
   </form>
   <script>(function(){var i=document.getElementById("upstreamUrl");if(i&&!i.value)i.value=location.origin;})();</script>
+  <script>
+  (function () {
+    var mode = document.getElementById("chat-link-mode");
+    var row = document.getElementById("chat-link-session");
+    if (!mode || !row) return;
+    var saved = row.getAttribute("data-saved") || "";
+    function sync() { row.style.display = mode.value === "session" ? "" : "none"; }
+    mode.addEventListener("change", sync);
+    sync();
+    fetch("/api/session/list", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var items = (d && d.items) || [];
+        var keep = null, sorted = items.slice().sort(function (a, b) {
+          return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+        });
+        row.innerHTML = "";
+        row.appendChild(new Option("— 先选一个会话 —", ""));
+        sorted.forEach(function (it) {
+          if (!it || typeof it.id !== "string") return;
+          var label = String(it.name || it.id).slice(0, 40) + " · " + it.id;
+          var opt = new Option(label, it.id, false, it.id === saved);
+          if (it.id === saved) keep = opt;
+          row.appendChild(opt);
+        });
+        if (saved && !keep) row.appendChild(new Option(saved + "（已不在列表）", saved, true, true));
+        else if (saved) row.value = saved;
+        sync();
+      })
+      .catch(function () {});
+  })();
+  </script>
 </section>`);
   }
 
@@ -438,7 +488,12 @@ export async function apply(ctx: Context) {
         res.end();
         return;
       }
-      cfg = { port: nextPort, canvasScript: script, stopWithSpace, ownerToken: cfg.ownerToken, upstreamUrl: nextUrl };
+      const modeRaw = String(form.get("chatLinkMode") ?? "current");
+      const nextMode: Config["chatLinkMode"] = modeRaw === "session" || modeRaw === "none" ? modeRaw : "current";
+      const sessionRaw = String(form.get("chatLinkSession") ?? "").trim().slice(0, 80);
+      const nextChatSession = /^[A-Za-z0-9_-]{0,80}$/.test(sessionRaw) ? sessionRaw : "";
+      cfg = { port: nextPort, canvasScript: script, stopWithSpace, ownerToken: cfg.ownerToken, upstreamUrl: nextUrl,
+        chatLinkMode: nextMode, chatLinkSession: nextChatSession };
       await ctx.config.save("config.json", cfg);
       note = "设置存下了。端口改动要重启画布才生效。";
     } catch (error) {
@@ -447,6 +502,12 @@ export async function apply(ctx: Context) {
     res.writeHead(303, { Location: pagePath + "?note=" + encodeURIComponent(note) });
     res.end();
   });
+
+  // 画布前端读这个，决定聊天接到哪个会话。只回模式和会话 id。
+  ctx.web.page(chatLinkPath, async (_req: any, res: any) => {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ ok: true, mode: cfg.chatLinkMode, sessionId: cfg.chatLinkSession }));
+  }, { title: "画布聊天接哪个会话", navigation: false });
 
   ctx.logger.info(`思维画布：端口 ${cfg.port || "（没设）"}，连宿主 ${cfg.upstreamUrl || "（没设）"}，随思维空间停止 ${cfg.stopWithSpace ? "开" : "关"}`);
 }

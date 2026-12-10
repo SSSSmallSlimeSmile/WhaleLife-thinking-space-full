@@ -5387,7 +5387,7 @@ async function chatLinkConfig(){
   if(chatLinkCache.value&&Date.now()-chatLinkCache.at<60000)return chatLinkCache.value;
   let value={mode:'current',sessionId:''};
   try{
-    const response=await fetch('/plugins/thinking-space/chat-link',{credentials:'same-origin',cache:'no-store'});
+    const response=await fetch('/plugins/thinking-space/canvas/chat-link',{credentials:'same-origin',cache:'no-store'});
     const data=await response.json().catch(()=>({}));
     if(response.ok&&data&&data.ok){
       const mode=data.mode==='session'||data.mode==='none'?data.mode:'current';
