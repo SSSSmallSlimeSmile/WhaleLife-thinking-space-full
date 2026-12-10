@@ -3965,7 +3965,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const originFlow = String(pick("originFlow") ?? "").trim();
       const originGroup = String(pick("originGroup") ?? "").trim();
       const originNodes = (() => {
-        const raw = pick("nodes");
+        let raw = pick("nodes");
+        if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch { raw = null; } }
         const arr = Array.isArray(raw) ? raw : [];
         return arr.map((item: any) => String(item?.id ?? item ?? "").trim()).filter(Boolean);
       })();
