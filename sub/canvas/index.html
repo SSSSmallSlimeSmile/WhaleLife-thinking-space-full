@@ -1236,9 +1236,9 @@ function renderNodePage(modal=false){
 function avoidWishOverlap(root){
   if(!wishPanel||wishPanel.hidden)return;
   if(wishPanel.classList.contains('docked'))return;
-  if(!wishFloating)return; /* 侧栏态不翻成浮窗；只有本来就是浮窗才避让 */
+  if(!wishFloating&&!wishTempFloat)return; /* 侧栏态不翻成浮窗；参数页的临时浮窗要避让 */
   wishPanel.classList.add('floating');
-  if(wishUserMoved)return;
+  if(wishUserMoved&&!wishTempFloat)return;
   if(!ensureWishBounds())return;
   layoutWishWindow();
   const vw=document.documentElement.clientWidth,vh=window.innerHeight;
@@ -5415,7 +5415,7 @@ function applyWishScroll(box){
   else if(wishScrollIntent==='restore')box.scrollTop=Math.min(wishScroll,Math.max(0,box.scrollHeight-box.clientHeight));
   else box.scrollTop=wishScroll;
 }
-let wishFloating=false,wishBounds=null; /* 默认侧栏 */
+let wishFloating=false,wishBounds=null,wishTempFloat=false; /* 默认侧栏；wishTempFloat=参数页临时浮窗 */
 function constrainWishBounds(bounds,viewportWidth,viewportHeight){
   const width=Math.max(Math.min(320,viewportWidth),Math.min(bounds.width,viewportWidth));
   const height=Math.max(Math.min(350,viewportHeight),Math.min(bounds.height,viewportHeight));
@@ -5432,6 +5432,7 @@ function defaultWishBounds(){
 function ensureWishBounds(){
   if(wishBounds)return true;
   if(!wishPanel)return false;
+  if(wishTempFloat&&!wishFloating){wishBounds=defaultWishBounds();return true;}
   const r=wishPanel.getBoundingClientRect();
   const vw=document.documentElement.clientWidth,vh=window.innerHeight;
   // 刚展开时可能量到「还没定位」的静态位置（左上角、撑满整屏），那种不用，退回默认右上角
@@ -5454,10 +5455,13 @@ function parkWishPanel(){
     wishScroll=wishPanel.querySelector('#wish-messages').scrollTop;
     document.body.append(wishPanel);
   }
-  const floating=wishFloating||Boolean(wishBounds);
+  // 参数页：侧栏临时变浮窗，回画布时自动挂回侧栏
+  wishTempFloat=!wishFloating&&wishDockExpanded&&Boolean(detailTabs[active]);
+  if(!wishFloating&&!wishTempFloat)wishBounds=null;
+  const floating=wishFloating||wishTempFloat;
   wishPanel.classList.remove('docked');
   wishPanel.classList.toggle('floating',floating);
-  wishPanel.querySelector('#wish-dock').hidden=!floating||!getFlow();
+  wishPanel.querySelector('#wish-dock').hidden=!wishFloating||!getFlow();
   wishPanel.hidden=!wishDockExpanded||(!floating&&Boolean(getFlow()));
   if(floating)layoutWishWindow();
   else for(const key of ['left','top','width','height'])wishPanel.style[key]='';
