@@ -5389,7 +5389,7 @@ function clearWishLog(button){
 }
 let wishPending=false;
 let wishDraft=null;
-let wishDockExpanded=false,wishUnread=0,wishContext=null;
+let wishDockExpanded=true,wishUnread=0,wishContext=null;
 let wishAtBottom=true,wishScrollIntent=null;
 let wishScroll=(()=>{try{const o=JSON.parse(localStorage.getItem("robot-wish-scroll")||"null");if(o&&Number.isFinite(o.top)){wishAtBottom=o.atBottom!==false;return Math.max(0,o.top);}}catch{}return 0;})();
 let wishScrollTimer=0;
@@ -5414,7 +5414,7 @@ function applyWishScroll(box){
   else if(wishScrollIntent==='restore')box.scrollTop=Math.min(wishScroll,Math.max(0,box.scrollHeight-box.clientHeight));
   else box.scrollTop=wishScroll;
 }
-let wishFloating=true,wishBounds=null; /* 默认悬浮窗，不挤画布 */
+let wishFloating=false,wishBounds=null; /* 默认侧栏 */
 function constrainWishBounds(bounds,viewportWidth,viewportHeight){
   const width=Math.max(Math.min(320,viewportWidth),Math.min(bounds.width,viewportWidth));
   const height=Math.max(Math.min(350,viewportHeight),Math.min(bounds.height,viewportHeight));
