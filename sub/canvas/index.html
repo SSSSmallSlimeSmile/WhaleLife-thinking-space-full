@@ -254,8 +254,8 @@ dialog:has(.inventory-source,.node-dialog-page){max-width:min(760px,92vw)}
 }
 .editor>.panel-splitter[data-panel-width="palette"]::after{height:34px}
 .editor>.viewport{min-width:0}
-.editor:has(>.palette)>.viewport{
-  padding-left:calc(clamp(min(140px,24%),var(--palette-width,220px),44%) + 16px);
+.editor>.viewport{
+  padding-left:calc(min(var(--palette-width,220px) + 24px,40vw));
 }
 .editor>.palette>h2{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .editor>.palette .palette-close{padding:0 4px;line-height:1;font-size:16px;border:0;background:transparent;color:var(--muted);cursor:pointer;border-radius:6px}
@@ -4938,7 +4938,7 @@ document.addEventListener('click',event=>{
       const plugin=libraryPlugin(getTool(flow.nodes.find(item=>item.id===nodeId).type));
       library.query='';library.mode='plugin';library.filter=plugin;changeTab('library');break;
     }
-    case 'drawer':view.palette=view.palette!==true;if(view.palette)view.x=0;renderEditor();break;
+    case 'drawer':view.palette=view.palette!==true;renderEditor();break;
     case 'tool-library-mode':
       library.mode=button.dataset.mode;library.filter='';renderLibrary();
       main.querySelector(`[data-mode="${library.mode}"]`)?.focus();break;
