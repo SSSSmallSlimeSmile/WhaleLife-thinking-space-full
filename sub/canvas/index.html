@@ -1266,7 +1266,7 @@ function cleanIdleNodes(flow,view){
     removeCanvasNodes(flow,idle);
     persist();
   }
-  flashStatus(view,idle.size?`已清理 ${idle.size} 个空闲节点，可撤销。`:'没有空闲节点。');
+  flashStatus(view,idle.size?`已清理 ${idle.size} 个空闲节点，可撤销`:'没有空闲节点');
   render();
 }
 
@@ -1685,7 +1685,7 @@ function selectPalettePort(flow,view,nodeId,direction,field){
   view.portFilter=!same&&port?{nodeId,direction,field,port}:null;
   view.pending=view.portFilter&&direction==='out'?nodeId:null;
   view.palette=true;
-  view.status=view.portFilter?'已按端口筛选节点。':'已清除端口筛选。';
+  view.status=view.portFilter?'已按端口筛选节点':'已清除端口筛选';
   renderEditor();
 }
 function paletteMarkup(flow){
@@ -2090,13 +2090,13 @@ async function runWhale(flow,view){
   await new Promise(resolve=>setTimeout(resolve,['whale-generate','group-image','group-research'].includes(flow.demo)?650:180));
   try{if(view.editRevision===revision)view.results=runSimulation(snapshot,scenario,mode);}
   catch(error){view.results=[{name:'模拟中止',value:error.message}];}
-  view.running=false;flashStatus(view,view.editRevision===revision?'模拟运行结束':'画布已修改，请重新试跑。');
+  view.running=false;flashStatus(view,view.editRevision===revision?'模拟运行结束':'画布已修改，请重新试跑');
   if(getFlow()?.id===flow.id)renderEditor();
 }
 function nextPage(flow,view){
   const row=view.results.find(item=>item.next);
   if(!row)return;
-  if(catalogMode!=='ready'){flashStatus(view,'请恢复读取网页目录后再继续。',12000);renderEditor();return;}
+  if(catalogMode!=='ready'){flashStatus(view,'请恢复读取网页目录后再继续',12000);renderEditor();return;}
   const {result}=mockFixture('surf_read','继续读下一页');
   view.results=[...view.results.map(item=>({...item,next:false})),{name:'读取网页 · 下一页',value:'输入：'+JSON.stringify(row.next)+'\n结果：'+result.data.text}];
   renderEditor();
@@ -2245,7 +2245,7 @@ function preflightCanvas(flow,view){
   const issues=validationIssues(snapshot);
   if(!issues.length)return true;
   view.results=issues.map(issue=>({...issue,state:'待修复',name:issue.nodeId?getTool(flow.nodes.find(node=>node.id===issue.nodeId)?.type)?.name||'节点检查':'流程检查',value:issue.message}));
-  view.panel='run';flashStatus(view,'试跑前发现 '+issues.length+' 项需要检查。',12000);renderEditor();
+  view.panel='run';flashStatus(view,'试跑前发现 '+issues.length+' 项需要检查',12000);renderEditor();
   return false;
 }
 function formatRunResult(flow,rows,ports){
@@ -4025,13 +4025,13 @@ function runRealFlow(flow,view,button){
   const values={};
   for(const p of plan.params){
     const raw=window.prompt(String(p.label||p.name)+'：实跑要一个值（空着会缺参数）','');
-    if(raw===null){flashStatus(view,'实跑取消了。');return;}
+    if(raw===null){flashStatus(view,'实跑取消了');return;}
     values[p.name]=raw;
   }
   const was=button?button.textContent:'';
   const done=text=>{if(button){button.disabled=false;button.textContent=text||was;}};
   if(button){button.disabled=true;button.textContent='派中…';}
-  flashStatus(view,'真派出去了，结果会自己回来。',12000);
+  flashStatus(view,'真派出去了，结果会自己回来',12000);
   const watch=watchRealRun(plan,flow,view);
   fetch('/plugins/thinking-space/publish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec})})
     .then(r=>r.json())
@@ -4041,7 +4041,7 @@ function runRealFlow(flow,view,button){
     })
     .then(r=>r.json())
     .then(rr=>{
-      if(rr&&rr.ok){done('已派');flashStatus(view,'已派 '+String(rr.runId||'')+' · '+String(rr.status||'')+'，跑完自己回来。',12000);void watch.finish(rr.runId);}
+      if(rr&&rr.ok){done('已派');flashStatus(view,'已派 '+String(rr.runId||'')+' · '+String(rr.status||'')+'，跑完自己回来',12000);void watch.finish(rr.runId);}
       else{done('没跑起来');watch.stop();if(button)button.title=(rr&&rr.error)||'';flashStatus(view,'实跑失败：'+String((rr&&rr.error)||'未知原因'),15000);}
       renderEditor();renderCanvasRunStates(view);
     })
@@ -4056,7 +4056,7 @@ function runGroup(flow,view,group,button){
   const was=button?button.textContent:'';
   const done=text=>{if(button){button.disabled=false;button.textContent=text||was;}};
   if(button){button.disabled=true;button.textContent='派中…';}
-  flashStatus(view,'这组派出去了，跑的结果自己会回来。',12000);
+  flashStatus(view,'这组派出去了，跑的结果自己会回来',12000);
   const memberIds=new Set(Array.isArray(group.nodes)?group.nodes:[]);
   const orderedNodes=(flow.nodes||[]).filter(nd=>memberIds.has(nd.id)).map(nd=>nd.id);
   fetch('/plugins/thinking-space/publish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec})})
@@ -4142,14 +4142,14 @@ function beginGroupSelect(event){
   board.onpointerup=up=>{
     board.onpointermove=null;board.onpointerup=null;box.remove();
     view.groupMode=false;
-    if(!moved){flashStatus(view,'已退出框选。');renderEditor();return;}
+    if(!moved){flashStatus(view,'已退出框选');renderEditor();return;}
     const rect={left:Math.min(startX,last.x),top:Math.min(startY,last.y),right:Math.max(startX,last.x),bottom:Math.max(startY,last.y)};
     const flow=getFlow();const hit=[];
     for(const n of board.querySelectorAll('.node')){
       const x=parseFloat(n.style.left)||0,y=parseFloat(n.style.top)||0;
       if(x+n.offsetWidth>rect.left&&x<rect.right&&y+n.offsetHeight>rect.top&&y<rect.bottom)hit.push(n.dataset.node);
     }
-    if(hit.length<2){flashStatus(view,'至少框住两个节点才能成组。',12000);renderEditor();return;}
+    if(hit.length<2){flashStatus(view,'至少框住两个节点才能成组',12000);renderEditor();return;}
     const group={id:'g'+Date.now().toString(36),name:'组 '+((flow.groups||[]).length+1)+' · '+hit.length+' 步',nodes:hit};
     flow.groups=[...(flow.groups||[]),group];
     flashStatus(view,'成组：'+group.name+'（'+hit.length+' 格）');
@@ -4510,9 +4510,9 @@ function deleteCanvasSelection(flow,view){
   if(edge&&flow.edges.includes(edge)){
     rememberCanvas(flow);
     flow.edges=flow.edges.filter(item=>item!==edge);
-    view.selectedEdge=null;flashStatus(view,'已删除连线。');
+    view.selectedEdge=null;flashStatus(view,'已删除连线');
   }else if(view.selected){
-    removeCanvasNode(flow,view.selected);flashStatus(view,'已删除节点及其连线。');
+    removeCanvasNode(flow,view.selected);flashStatus(view,'已删除节点及其连线');
   }else return;
   persist();render();
 }
@@ -4541,7 +4541,7 @@ function travelCanvasHistory(flow,redo){
   Object.assign(flow,from.pop());
   view.selected=null;view.selectedEdge=null;view.pending=null;view.portFilter=null;
   invalidateRun(view);
-  flashStatus(view,redo?'已重做。':'已撤销。');
+  flashStatus(view,redo?'已重做':'已撤销');
   persist();renderEditor();
 }
 function renderCanvasRunStates(view){
@@ -4775,7 +4775,7 @@ function connect(from,to,input,old,historySaved=false){
     return flow.edges.some(edge=>edge!==old&&edge[0]===id&&reachesSource(edge[1]));
   }
   const verdict=connectionVerdict(flow,from,to,input);
-  if(reachesSource(to)){flashStatus(view,'这条连线会形成循环。',12000);}
+  if(reachesSource(to)){flashStatus(view,'这条连线会形成循环',12000);}
   else if(verdict==='adaptable'){
     pendingAdapter={flowId:flow.id,from,to,input,old};
     showDialog('需要整理成提示词',`<p>搜索结果包含多条资料，出图节点需要一段提示词。</p>
@@ -4786,7 +4786,7 @@ function connect(from,to,input,old,historySaved=false){
     if(!historySaved)rememberCanvas(flow);
     flow.edges=flow.edges.filter(edge=>edge!==old&&(edge[1]!==to||edge[2]!==input));
     flow.edges.push(input?[from,to,input]:[from,to]);
-    flashStatus(view,verdict==='unknown'?'已连接 · 兼容性待确认，请试跑检查。':'已连接。');persist();
+    flashStatus(view,verdict==='unknown'?'已连接 · 兼容性待确认，请试跑检查':'已连接');persist();
   }
   view.pending=null;view.portFilter=null;renderEditor();
 }
@@ -4922,7 +4922,7 @@ document.addEventListener('click',event=>{
     case 'tool-library-mode':
       library.mode=button.dataset.mode;library.filter='';renderLibrary();
       main.querySelector(`[data-mode="${library.mode}"]`)?.focus();break;
-    case 'clear-port-filter':view.portFilter=null;view.pending=null;flashStatus(view,'已清除端口筛选。');renderEditor();break;
+    case 'clear-port-filter':view.portFilter=null;view.pending=null;flashStatus(view,'已清除端口筛选');renderEditor();break;
     case 'palette-tab':view.paletteTab=button.dataset.palette;renderEditor();break;
     case 'new-function':openNewFlowDialog(false);break;
     case 'new-compound':openNewFlowDialog(true);break;
@@ -4940,10 +4940,10 @@ document.addEventListener('click',event=>{
     case 'wish-undo-node':{
       const target=getFlow();
       const tv=target&&views[target.id];
-      if(!tv||!(tv.history||[]).length){flashStatus(view,'撤销栈里没有可退的一步了。',12000);renderEditor();break;}
+      if(!tv||!(tv.history||[]).length){flashStatus(view,'撤销栈里没有可退的一步了',12000);renderEditor();break;}
       travelCanvasHistory(target,false);
       delete wishDeltas[target.id];
-      flashStatus(view,'已撤回那次修改。');renderEditor();break;
+      flashStatus(view,'已撤回那次修改');renderEditor();break;
     }
     case 'detail':nodeSettings(flow,nodeId);break;
     case 'node-parameters':renderNodePage(true);break;
@@ -4973,11 +4973,11 @@ document.addEventListener('click',event=>{
     }
     case 'locate-run-node':locateCanvasNode(button.dataset.flowId||flow?.id,button.dataset.nodeId);break;
     case 'redo-canvas':travelCanvasHistory(flow,true);break;
-    case 'group-mode':view.groupMode=!view.groupMode;view.status=view.groupMode?'在画布空白处拖一个框，圈住要成组的节点。':'已退出框选。';renderEditor();break;
-    case 'group-lint':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;const plan=groupPlan(flow,g);if(plan.ok){flashStatus(view,'这组检查过了，'+plan.spec.steps.length+' 步，可以单跑。');renderEditor();}else showGroupProblems('这组现在还跑不了',plan.problems);break;}
+    case 'group-mode':view.groupMode=!view.groupMode;view.status=view.groupMode?'在画布空白处拖一个框，圈住要成组的节点':'已退出框选';renderEditor();break;
+    case 'group-lint':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;const plan=groupPlan(flow,g);if(plan.ok){flashStatus(view,'这组检查过了，'+plan.spec.steps.length+' 步，可以单跑');renderEditor();}else showGroupProblems('这组现在还跑不了',plan.problems);break;}
     case 'group-run':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;runGroup(flow,view,g,button);break;}
-    case 'group-rename':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;const next=window.prompt('这组叫什么？',g.name||'组');if(next===null)break;const nm=String(next).trim().slice(0,24);if(!nm)break;g.name=nm;flashStatus(view,'这组改叫「'+nm+'」。');rememberCanvas(flow);persist();renderEditor();break;}
-    case 'ungroup':{const gid=button.dataset.group;const before=(flow.groups||[]).length;flow.groups=(flow.groups||[]).filter(g=>g.id!==gid);flashStatus(view,before!==(flow.groups||[]).length?'已解散这组。':'这组已经不在了。');rememberCanvas(flow);persist();renderEditor();break;}
+    case 'group-rename':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;const next=window.prompt('这组叫什么？',g.name||'组');if(next===null)break;const nm=String(next).trim().slice(0,24);if(!nm)break;g.name=nm;flashStatus(view,'这组改叫「'+nm+'」');rememberCanvas(flow);persist();renderEditor();break;}
+    case 'ungroup':{const gid=button.dataset.group;const before=(flow.groups||[]).length;flow.groups=(flow.groups||[]).filter(g=>g.id!==gid);flashStatus(view,before!==(flow.groups||[]).length?'已解散这组':'这组已经不在了');rememberCanvas(flow);persist();renderEditor();break;}
     case 'clean-idle-nodes':cleanIdleNodes(flow,view);break;
     case 'node-run-result':
       view.panel='run';renderEditor();
@@ -5393,7 +5393,7 @@ function stageWishInput(index){
   const text=wishMessages[index]?.text.replace(/```\s*wish-draft[\s\S]*?(```|$)/gi,'').trim();
   if(!node||!text||view.running)return;
   view.chatRunInput={nodeId:node.id,text};
-  flashStatus(view,'已带入聊天消息，点击「试跑」使用。');
+  flashStatus(view,'已带入聊天消息，点击「试跑」使用');
   renderEditor();
 }
 function syncWishContext(){
