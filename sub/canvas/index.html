@@ -662,6 +662,16 @@ nav{padding-top:0;gap:6px}
 .wish-card-title{font-size:12.5px}
 .wish-card-desc{font-size:11.5px}
 .wish-panel{padding:14px}
+
+/* ---- 按钮字号回调一档 ---- */
+.wish-dock-tabs button,.wish-window-buttons button{font-size:13px;padding:5px 10px}
+.wish-window-buttons #wish-close{padding:5px 8px}
+.wish-panel #wish-kind,.wish-panel #wish-attach{font-size:12.5px;padding:4px 9px}
+.wish-panel #wish-send{font-size:13.5px;padding:7px 16px}
+.flow-actions>button,.flow-actions select{font-size:13.5px;padding-block:7px}
+.flow-actions button{font-size:13.5px}
+.canvas-zoom button{padding-inline:8px;min-width:32px}
+.canvas-zoom [data-zoom-step="reset"]{min-width:62px}
 </style>
 
 <header><b id="robot-initial" aria-hidden="true">__PERSONA__</b><strong id="robot-title">__PERSONA__的思维空间</strong><form id="wish-launch" class="wish-launch"><input aria-label="许愿一个功能" placeholder="许愿一个功能，或聊聊"><button type="submit">许愿一个功能</button></form><label class="theme-control"><span>界面风格</span><select id="theme" aria-label="界面风格"><option value="light">浅色工作台</option><option value="dark">深色画布</option></select></label><button type="button" id="save-project">思维保存</button><button type="button" data-action="project-options">工程管理</button><button type="button" id="reload-canvas" title="重新加载画布（聊天记录保留）">重载画布</button><span id="project-save-feedback" class="sr-only" role="status"></span></header>
