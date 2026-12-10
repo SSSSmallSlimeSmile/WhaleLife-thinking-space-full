@@ -4338,7 +4338,7 @@ function beginCanvasPan(event){
 let wireDrag=null, suppressPortClick=false;
 function wireGeom(board,bounds,[from,to,input]){
   const start=board.querySelector('[data-node="'+from+'"] .port.out')?.getBoundingClientRect();
-  let end=board.querySelector('[data-node="'+to+'"] .port.in'+(input?'[data-field="'+input+'"]':'')).getBoundingClientRect();
+  let end=board.querySelector('[data-node="'+to+'"] .port.in'+(input?'[data-field="'+input+'"]':''))?.getBoundingClientRect();
   if(!end){
     /* 节点还没有那个输入口（工具没登记、或这条是数据引用）时，收到节点左边缘，线照样画出来 */
     const box=board.querySelector('[data-node="'+to+'"]')?.getBoundingClientRect();
@@ -5137,12 +5137,38 @@ function clearWishLog(button){
   wishMessages.length=0;
   try{wishSeen.clear();}catch{}
   try{localStorage.removeItem("robot-wish-log")}catch{}
+  wishScroll=0;wishAtBottom=true;wishScrollIntent='bottom';
+  try{localStorage.removeItem("robot-wish-scroll")}catch{}
   drawWish();updateWishLauncher();
   if(button){const old=button.textContent;button.textContent="已清空";setTimeout(()=>{button.textContent=old},1200);}
 }
 let wishPending=false;
 let wishDraft=null;
-let wishDockExpanded=false,wishUnread=0,wishScroll=0,wishContext=null;
+let wishDockExpanded=false,wishUnread=0,wishContext=null;
+let wishAtBottom=true,wishScrollIntent=null;
+let wishScroll=(()=>{try{const o=JSON.parse(localStorage.getItem("robot-wish-scroll")||"null");if(o&&Number.isFinite(o.top)){wishAtBottom=o.atBottom!==false;return Math.max(0,o.top);}}catch{}return 0;})();
+let wishScrollTimer=0;
+function rememberWishScroll(){
+  const box=wishPanel&&wishPanel.querySelector('#wish-messages');
+  if(!box)return;
+  wishScroll=box.scrollTop;
+  wishAtBottom=box.scrollHeight-box.scrollTop-box.clientHeight<36;
+  try{localStorage.setItem("robot-wish-scroll",JSON.stringify({top:wishScroll,atBottom:wishAtBottom}));}catch{}
+}
+function touchWishScroll(){
+  if(wishScrollTimer)return;
+  wishScrollTimer=setTimeout(()=>{wishScrollTimer=0;rememberWishScroll();},250);
+}
+function prepareWishScroll(){
+  if(wishScrollIntent)return;
+  wishScrollIntent=(wishAtBottom||wishScroll<8)?'bottom':'restore';
+}
+function applyWishScroll(box){
+  if(!box)return;
+  if(wishScrollIntent==='bottom')box.scrollTop=box.scrollHeight;
+  else if(wishScrollIntent==='restore')box.scrollTop=Math.min(wishScroll,Math.max(0,box.scrollHeight-box.clientHeight));
+  else box.scrollTop=wishScroll;
+}
 let wishFloating=false,wishBounds=null;
 function constrainWishBounds(bounds,viewportWidth,viewportHeight){
   const width=Math.max(Math.min(320,viewportWidth),Math.min(bounds.width,viewportWidth));
@@ -5172,10 +5198,11 @@ function parkWishPanel(){
 }
 function mountWishPanel(side){
   if(!wishPanel)return;
+  prepareWishScroll();
   wishPanel.classList.add('docked');
   side.append(wishPanel);
   wishPanel.hidden=false;
-  wishPanel.querySelector('#wish-messages').scrollTop=wishScroll;
+  applyWishScroll(wishPanel.querySelector('#wish-messages'));
   wishUnread=0;
   updateWishLauncher();
   syncWishContext();
@@ -5185,8 +5212,9 @@ function floatWish(){
   const rect=wishPanel.getBoundingClientRect();
   if(!wishBounds)wishBounds={x:rect.right-Math.max(440,rect.width),y:Math.max(24,rect.top-16),width:Math.max(440,rect.width),height:Math.min(640,rect.height)};
   wishFloating=true;wishDockExpanded=true;wishUnread=0;
+  prepareWishScroll();
   renderEditor();
-  wishPanel.querySelector('#wish-messages').scrollTop=wishScroll;
+  applyWishScroll(wishPanel.querySelector('#wish-messages'));
   updateWishLauncher();
 }
 function dockWish(){
@@ -5764,7 +5792,12 @@ function drawWish(){saveWishLog();
       ${undo?`<button type="button" class="wish-undo" data-wish-undo="${index}">撤回这次修改</button>`:''}
       ${applyPatch?`<button type="button" class="wish-applypatch" data-wish-applypatch="${index}">应用这些改动</button>`:''}</div>`;
   }).join('');
-  if(!wishPanel.hidden)transcript.scrollTop=bottom?transcript.scrollHeight:oldScroll;
+  if(!wishPanel.hidden){
+    if(wishScrollIntent==='bottom')transcript.scrollTop=transcript.scrollHeight;
+    else if(wishScrollIntent==='restore')transcript.scrollTop=Math.min(wishScroll,Math.max(0,transcript.scrollHeight-transcript.clientHeight));
+    else transcript.scrollTop=bottom?transcript.scrollHeight:oldScroll;
+    wishScrollIntent=null;
+  }
   wishPanel.querySelector('#wish-send').disabled=wishPending;
   const actions=wishPanel.querySelector('#wish-draft');
   actions.hidden=!wishDraft;
@@ -6012,6 +6045,8 @@ function initWish(){
   if(syncBtn)syncBtn.onclick=()=>wishRefresh(syncBtn);
   const clearBtn=wishPanel.querySelector('#wish-clear');
   if(clearBtn)clearBtn.onclick=()=>clearWishLog(clearBtn);
+  const box=wishPanel.querySelector('#wish-messages');
+  if(box)box.addEventListener('scroll',touchWishScroll,{passive:true});
 }
   initWishKind();
 wishPanel.querySelector('#wish-apply').onclick=applyWishDraft;
