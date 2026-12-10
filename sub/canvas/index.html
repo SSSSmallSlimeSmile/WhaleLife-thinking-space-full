@@ -44,7 +44,7 @@ main>.flow-toolbar{padding-top:6px;padding-bottom:10px}
 .port,.port:hover{background:var(--accent);border:2px solid var(--panel)}
 .port.pending{box-shadow:0 0 0 4px var(--ring)}
 .side{padding:18px}
-.status{background:var(--panel);box-shadow:0 2px 8px var(--status-shadow)}
+.status{background:var(--panel);box-shadow:0 2px 8px var(--status-shadow)}.status-dock{position:sticky;left:0;bottom:0;display:flex;justify-content:center;padding:0 12px 12px;pointer-events:none;z-index:25}.status-dock .status{position:static;margin:0;left:auto;bottom:auto}
 .library{max-width:1440px;padding:24px clamp(12px,3vw,44px)}
 .library .toolbar{padding:0;border:0}
 .filters{gap:12px;margin-bottom:20px}
@@ -630,6 +630,27 @@ button.market-entry{background:transparent}
 .rg-cv-node:hover{border-top-color:color-mix(in srgb,var(--muted) 55%,var(--line));border-right-color:color-mix(in srgb,var(--muted) 55%,var(--line));border-bottom-color:color-mix(in srgb,var(--muted) 55%,var(--line));background:color-mix(in srgb,var(--muted) 6%,var(--panel))}
 .rg-cv-node.selected{opacity:1;outline:2px solid var(--rg-sel);outline-offset:2px;background:color-mix(in srgb,var(--rg-sel) 9%,var(--panel))}
 .rg-cv-node:focus-visible{outline:2px solid var(--rg-sel);outline-offset:3px}
+
+/* ---- 聊天框紧凑化 ---- */
+.wish-dock-tabs{gap:5px;margin-bottom:6px}
+.wish-dock-tabs button,.wish-window-buttons button{font-size:11.5px;padding:3px 8px;border-radius:6px;line-height:1.25}
+.wish-window-buttons{gap:4px}
+.wish-window-buttons #wish-close{padding:3px 7px}
+.wish-panel p#wish-status{margin:2px 0 8px;font-size:11.5px;line-height:1.35;opacity:.7}
+.wish-panel.docked p#wish-status{margin:0 0 6px}
+.wish-panel form{gap:6px}
+.wish-controls{gap:6px}
+.wish-messages{margin:8px 0;gap:6px}
+.wish-message{padding:6px 9px;border-radius:8px;font-size:13px;line-height:1.45}
+.wish-message p{margin:2px 0 0}
+.wish-panel textarea{min-height:54px;padding:6px 8px;font-size:13px}
+.wish-panel #wish-kind{font-size:11.5px;padding:3px 7px;border-radius:6px}
+.wish-panel #wish-attach{font-size:11.5px;padding:3px 8px;border-radius:6px}
+.wish-panel #wish-send{font-size:13px;padding:6px 14px;border-radius:7px}
+.wish-card{margin:6px 0;padding:8px 10px}
+.wish-card-title{font-size:12.5px}
+.wish-card-desc{font-size:11.5px}
+.wish-panel{padding:14px}
 </style>
 
 <header><b id="robot-initial" aria-hidden="true">__PERSONA__</b><strong id="robot-title">__PERSONA__的思维空间</strong><form id="wish-launch" class="wish-launch"><input aria-label="许愿一个功能" placeholder="许愿一个功能，或聊聊"><button type="submit">许愿一个功能</button></form><label class="theme-control"><span>界面风格</span><select id="theme" aria-label="界面风格"><option value="light">浅色工作台</option><option value="dark">深色画布</option></select></label><button type="button" id="save-project">思维保存</button><button type="button" data-action="project-options">工程管理</button><button type="button" id="reload-canvas" title="重新加载画布（聊天记录保留）">重载画布</button><span id="project-save-feedback" class="sr-only" role="status"></span></header>
@@ -4143,7 +4164,7 @@ function renderEditor(){
   }
   const width=Math.max(880,...flow.nodes.map(node=>node.x+230));
   const height=Math.max(440,...flow.nodes.map(node=>node.y+190));
-  main.innerHTML=`<div class="toolbar flow-toolbar"><h1 title="${safe(flow.name)}">${safe(flow.name)}</h1><span class="flow-kind" data-node-kind="${flow.compound?"compound":"function"}" title="${safe(flow.note||"")}">${flow.catalogCode?safe(flow.catalogCode)+" · ":""}${flow.compound?"复合功能":"独立功能"}</span><div class="flow-actions">${view.returnTo?'<button data-action="return-canvas">返回上级画布</button>':''}${zoomControls(view)}<button data-action="undo-canvas" title="Ctrl+Z" ${view.history?.length?"":"disabled"}>撤销</button><button data-action="redo-canvas" title="Ctrl+Shift+Z" ${view.future?.length?"":"disabled"}>重做</button><button data-action="group-mode"${view.groupMode?' class="primary"':''} title="在空白处拖一个框，圈住要成组的节点">框选成组</button><button data-action="clean-idle-nodes" title="清理没有任何连线的节点">清理空闲节点</button><button data-action="delete-selection" class="delete-selection" hidden>删除</button>${flow.demo?scenarioControls(flow,view):""}<button data-action="drawer" aria-expanded="${view.palette===true}">节点栏</button><button data-action="save-canvas">保存画布</button><button data-flow-publish="${safe(flow.id)}">发布到思维空间</button><button data-flow-run="${flow.id}">运行表单</button><button data-action="show-wish" class="wish-launch-button" aria-expanded="${view.panel==="wish"}">聊聊${wishUnread?" ("+wishUnread+")":""}</button><button data-action="run-real" title="把这张图发布成技能，真跑一遍（要 1 分钟以上）">实跑</button><button class="primary" data-action="run" ${view.running?"disabled":""}>${view.running?"模拟运行中…":"试跑"}</button></div>${chatRunPreview(flow,view)}</div><div class="editor">${view.palette===true?paletteMarkup(flow)+panelSplitter("palette","调整节点栏宽度"):""}<div class="viewport" data-flow="${flow.id}"><div class="board" data-zoom="${view.zoom||1}" style="zoom:${view.zoom||1};min-width:max(${width}px, calc(100% + 360px));min-height:max(${height}px, calc(100% + 240px))"><canvas aria-hidden="true"></canvas>${groupMarkup(flow)}${flow.nodes.map(node=>nodeMarkup(node,view)).join('')}</div><div class="status" role="status">${safe(view.status||'点击节点或连线选中 · 拖动空白处平移画布')}</div></div>${view.panel?panelSplitter("side","调整右侧栏宽度")+'<aside class="side"></aside>':''}</div>`;
+  main.innerHTML=`<div class="toolbar flow-toolbar"><h1 title="${safe(flow.name)}">${safe(flow.name)}</h1><span class="flow-kind" data-node-kind="${flow.compound?"compound":"function"}" title="${safe(flow.note||"")}">${flow.catalogCode?safe(flow.catalogCode)+" · ":""}${flow.compound?"复合功能":"独立功能"}</span><div class="flow-actions">${view.returnTo?'<button data-action="return-canvas">返回上级画布</button>':''}${zoomControls(view)}<button data-action="undo-canvas" title="Ctrl+Z" ${view.history?.length?"":"disabled"}>撤销</button><button data-action="redo-canvas" title="Ctrl+Shift+Z" ${view.future?.length?"":"disabled"}>重做</button><button data-action="group-mode"${view.groupMode?' class="primary"':''} title="在空白处拖一个框，圈住要成组的节点">框选成组</button><button data-action="clean-idle-nodes" title="清理没有任何连线的节点">清理空闲节点</button><button data-action="delete-selection" class="delete-selection" hidden>删除</button>${flow.demo?scenarioControls(flow,view):""}<button data-action="drawer" aria-expanded="${view.palette===true}">节点栏</button><button data-action="save-canvas">保存画布</button><button data-flow-publish="${safe(flow.id)}">发布到思维空间</button><button data-flow-run="${flow.id}">运行表单</button><button data-action="show-wish" class="wish-launch-button" aria-expanded="${view.panel==="wish"}">聊聊${wishUnread?" ("+wishUnread+")":""}</button><button data-action="run-real" title="把这张图发布成技能，真跑一遍（要 1 分钟以上）">实跑</button><button class="primary" data-action="run" ${view.running?"disabled":""}>${view.running?"模拟运行中…":"试跑"}</button></div>${chatRunPreview(flow,view)}</div><div class="editor">${view.palette===true?paletteMarkup(flow)+panelSplitter("palette","调整节点栏宽度"):""}<div class="viewport" data-flow="${flow.id}"><div class="board" data-zoom="${view.zoom||1}" style="zoom:${view.zoom||1};min-width:max(${width}px, calc(100% + 360px));min-height:max(${height}px, calc(100% + 240px))"><canvas aria-hidden="true"></canvas>${groupMarkup(flow)}${flow.nodes.map(node=>nodeMarkup(node,view)).join('')}</div><div class="status-dock"><div class="status" role="status">${safe(view.status||'点击节点或连线选中 · 拖动空白处平移画布')}</div></div></div>${view.panel?panelSplitter("side","调整右侧栏宽度")+'<aside class="side"></aside>':''}</div>`;
   const viewport=main.querySelector('.viewport');
   viewport.scrollLeft=view.x||0; viewport.scrollTop=view.y||0;
   viewport.onscroll=()=>{view.x=viewport.scrollLeft;view.y=viewport.scrollTop;};
