@@ -3183,8 +3183,8 @@ function irLoad(){
 /* ---- 状态记录：此刻谁在跑 ---- */
 let leState={items:[],counts:{},meta:'',error:'',form:(localStorage.getItem('leForm')==='panel'?'panel':'board')},leTimer=null;
 let leTicks=0;
-const leNames={self:'勘',hands:'本机手',codex:'前辈',marvis:'小马',antigravity:'Gemini'};
-const leColors={self:'#5b8def',hands:'#6b9e6b',codex:'#3ea0a0',marvis:'#9b7bd4',antigravity:'#d0a24a','勘':'#5b8def','本机手':'#6b9e6b','前辈':'#3ea0a0','小马':'#9b7bd4','Gemini':'#d0a24a'};
+const leNames={self:'勘·想',hands:'勘·跑',codex:'前辈',marvis:'小马',antigravity:'Gemini','勘':'勘·想','本机手':'勘·跑'};
+const leColors={self:'#5b8def',hands:'#6b9e6b',codex:'#3ea0a0',marvis:'#9b7bd4',antigravity:'#d0a24a','勘·想':'#5b8def','勘·跑':'#6b9e6b','前辈':'#3ea0a0','小马':'#9b7bd4','Gemini':'#d0a24a'};
 function leElapsed(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+'s':Math.floor(s/60)+'m'+(s%60)+'s';}
 function leTick(){
   const now=Date.now();

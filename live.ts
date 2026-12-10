@@ -227,7 +227,7 @@ async function readAgents(dir: string, now: number): Promise<LiveItem[]> {
  *  event_dispatch 自己写任务表，codex 插件又为 marvis/antigravity 写一条临时登记。
  *  合并成一条，保留任务表那条（id 以 t- 开头，能带 step / wish）。 */
 const canonicalExec = (name: string) => (
-  { "小马": "marvis", "前辈": "codex", "Gemini": "antigravity", "本机手": "hands", "勘": "self" } as Record<string, string>
+  { "小马": "marvis", "前辈": "codex", "Gemini": "antigravity", "本机手": "hands", "勘": "self", "勘·跑": "hands", "勘·想": "self" } as Record<string, string>
 )[name] ?? name;
 
 function collapse(items: LiveItem[]): LiveItem[] {
