@@ -2020,6 +2020,20 @@ function runSimulation(flow,scenario,mode,entry,parents=[]){
   Object.defineProperty(rows,'values',{value:values});
   return rows;
 }
+const STATUS_IDLE='点击节点或连线选中 · 拖动空白处平移画布';
+const flashTimers=new WeakMap();
+function flashStatus(view,text,ms=5000){
+  view.status=text;
+  const old=flashTimers.get(view);if(old)clearTimeout(old);
+  const t=setTimeout(()=>{
+    flashTimers.delete(view);
+    if(view.status!==text)return;
+    view.status='';
+    const el=document.querySelector('.viewport .status');
+    if(el)el.textContent=STATUS_IDLE;
+  },ms);
+  flashTimers.set(view,t);
+}
 async function runWhale(flow,view){
   if(view.running)return;
   const staged=flow.nodes.some(node=>node.id===view.chatRunInput?.nodeId);
@@ -2029,7 +2043,7 @@ async function runWhale(flow,view){
   await new Promise(resolve=>setTimeout(resolve,['whale-generate','group-image','group-research'].includes(flow.demo)?650:180));
   try{if(view.editRevision===revision)view.results=runSimulation(snapshot,scenario,mode);}
   catch(error){view.results=[{name:'模拟中止',value:error.message}];}
-  view.running=false;view.status=view.editRevision===revision?'模拟运行结束':'画布已修改，请重新试跑。';
+  view.running=false;flashStatus(view,view.editRevision===revision?'模拟运行结束':'画布已修改，请重新试跑。');
   if(getFlow()?.id===flow.id)renderEditor();
 }
 function nextPage(flow,view){
@@ -3918,7 +3932,7 @@ function watchRealRun(plan,flow,view){
       rows.push({nodeId:String(ev.id),name:String(ev.tool||ev.id),state:REAL_STATE[ev.status]||String(ev.status||''),value:ev.error?String(ev.error):'',steps:null});
     }
     view.results=rows;
-    view.status=hit.live?'实跑中 · 跑到 '+rows.filter(x=>x.state==='成功').length+'/'+rows.length:'实跑结束 · '+String(hit.status||'');
+    if(hit.live)view.status='实跑中 · 跑到 '+rows.filter(x=>x.state==='成功').length+'/'+rows.length;else flashStatus(view,'实跑结束 · '+String(hit.status||''));
     renderCanvasRunStates(view);
     schedulePulse();
   };
@@ -4767,7 +4781,7 @@ function run(flow,view){
   }
   flow.nodes.forEach(evaluate);
   view.results=results.length?results:[{name:'空流程',value:'先添加一个工具。'}];
-  view.panel='run';view.status='模拟运行完成';renderEditor();
+  view.panel='run';flashStatus(view,'模拟运行完成');renderEditor();
 }
 document.addEventListener('click',event=>{
   const button=event.target.closest('button');if(!button)return;
