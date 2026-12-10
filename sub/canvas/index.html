@@ -5941,6 +5941,7 @@ async function wishAgent(text,kind,onChunk){
   passwordInput.value='';passwordRow.hidden=true;
   const chatLink=await chatLinkConfig();
   if(chatLink.mode==='session'&&chatLink.sessionId)session={id:chatLink.sessionId};
+  if(chatLink.mode==='none')session={id:'canvas_none_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8)};
   if(typeof session.id!=='string'||!session.id)throw Error('WhaleLife 没有返回当前会话。');
   void refreshRobotIdentity();
   return new Promise((resolve,reject)=>{
@@ -5970,7 +5971,7 @@ async function wishAgent(text,kind,onChunk){
     probeTimer=setInterval(()=>{void probe();},IDLE_PROBE_MS);
     totalTimer=setTimeout(()=>finish(new Error('等了 30 分钟还没结束，先断开。宿主那边的任务可能还在跑，画布可以稍后重试。')),TOTAL_LIMIT_MS);
     socket.onopen=()=>socket.send(JSON.stringify({session:session.id,
-      ...(chatLink.mode==='session'?{}:{expectedSession:session.id}),
+      ...(chatLink.mode==='session'||chatLink.mode==='none'?{}:{expectedSession:session.id}),
       ...(chatLink.mode==='none'?{transient:true}:{}),
       text:wishInstruction(text,kind)}));
     socket.onmessage=event=>{
