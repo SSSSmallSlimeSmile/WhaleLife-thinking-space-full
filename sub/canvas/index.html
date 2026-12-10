@@ -4229,7 +4229,8 @@ function renderSide(flow,view){
   const heading=title=>`<h2>${title}<button data-action="hide" aria-label="关闭面板">×</button></h2>`;
   const tabs=()=>`<div class="wish-dock-tabs" aria-label="画布侧栏">
     <button data-action="show-wish" aria-pressed="${view.panel==='wish'}">聊聊</button>
-    <button data-action="show-results" aria-pressed="${view.panel==='run'}">试跑结果</button>${view.panel==='wish'?'<button data-action="wish-sync" title="拉取主窗口的新消息（只取没见过的）">刷新</button>':''}
+    <button data-action="show-results" aria-pressed="${view.panel==='run'}">试跑结果</button>${view.panel==='wish'?'<button data-action="wish-sync" title="拉取主窗口的新消息（只取没见过的）">刷新</button>'
+      +'<button data-action="wish-clear" title="只清空这块聊天框，不动主窗口的会话历史">清空</button>':''}
     ${view.panel==='wish'?'<button data-action="float-wish" class="wish-float-action">悬浮窗</button>':''}
     <button data-action="hide" aria-label="收起侧栏">收起</button></div>`;
   if(view.panel==='wish'){
@@ -4686,7 +4687,7 @@ document.addEventListener('click',event=>{
     case 'hide':if(!wishFloating)wishDockExpanded=false;view.panel=null;renderEditor();break;
     case 'float-wish':floatWish();break;
     case 'show-wish':if(button.closest('.wish-dock-tabs')&&wishFloating)dockWish();else showWish();break;
-    case 'show-results':view.panel='run';renderEditor();break;case 'wish-sync':wishRefresh(button);break;
+    case 'show-results':view.panel='run';renderEditor();break;case 'wish-sync':wishRefresh(button);break;case 'wish-clear':clearWishLog(button);break;
     case 'clear-chat-input':view.chatRunInput=null;renderEditor();break;
     case 'palette-menu':showPaletteMenu(tool,flow);break;
     case 'insert-connected-node':insertConnectedNode(Number(button.dataset.choice));break;
