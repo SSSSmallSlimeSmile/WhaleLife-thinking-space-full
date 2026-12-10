@@ -1237,6 +1237,7 @@ function avoidWishOverlap(root){
   if(!wishPanel||wishPanel.hidden)return;
   if(wishPanel.classList.contains('docked'))return;
   if(!wishPanel.classList.contains('floating')){wishPanel.classList.add('floating');wishFloating=true;}
+  if(wishUserMoved)return;
   if(!ensureWishBounds())return;
   layoutWishWindow();
   const vw=document.documentElement.clientWidth,vh=window.innerHeight;
@@ -5480,20 +5481,26 @@ function dockWish(){
   (views[flow.id]??={}).panel='wish';
   renderEditor();
 }
+let wishUserMoved=false,wishDragging=false;
 function bindWishWindowHandle(handle,resize){
-  const whole=handle===wishPanel;
   handle.onpointerdown=event=>{
     if(event.button!==0)return;
+    if(wishDragging)return;
     if(wishPanel.classList.contains('docked'))return;
+    if(event.target.closest('button,input,textarea,select,a,label,summary,.wish-resize,.wish-messages,.wish-draft,.wish-draft-actions'))return;
     if(!wishPanel.classList.contains('floating')){wishPanel.classList.add('floating');wishFloating=true;}
-    if(!resize&&event.target.closest('button,input,textarea,select,a'))return;
-    if(whole&&event.target.closest('.wish-resize,.wish-messages,.wish-draft,#wish-form,.wish-draft-actions'))return;
-    ensureWishBounds();
+    if(!ensureWishBounds())return;
     event.preventDefault();
+    event.stopPropagation();
     const initial={...wishBounds},startX=event.clientX,startY=event.clientY;
-    handle.setPointerCapture(event.pointerId);
-    handle.onpointermove=move=>{
+    let moved=false;
+    wishDragging=true;
+    const onMove=move=>{
       const dx=move.clientX-startX,dy=move.clientY-startY;
+      if(!moved){
+        if(Math.abs(dx)<4&&Math.abs(dy)<4)return;
+        moved=true;
+      }
       if(resize){
         wishBounds={...initial,
           width:Math.min(initial.width+dx,document.documentElement.clientWidth-initial.x),
@@ -5501,7 +5508,16 @@ function bindWishWindowHandle(handle,resize){
       }else wishBounds={...initial,x:initial.x+dx,y:initial.y+dy};
       layoutWishWindow();
     };
-    handle.onlostpointercapture=()=>{handle.onpointermove=null;};
+    const onUp=()=>{
+      window.removeEventListener('pointermove',onMove,true);
+      window.removeEventListener('pointerup',onUp,true);
+      window.removeEventListener('pointercancel',onUp,true);
+      wishDragging=false;
+      if(moved)wishUserMoved=true;
+    };
+    window.addEventListener('pointermove',onMove,true);
+    window.addEventListener('pointerup',onUp,true);
+    window.addEventListener('pointercancel',onUp,true);
   };
 }
 function updateWishLauncher(){
@@ -6315,7 +6331,6 @@ wishPanel.querySelector('#wish-discard').onclick=discardWishDraft;
   wishPanel.querySelector('#wish-dock').onclick=dockWish;
   wishPanel.querySelector('#wish-attach').onclick=toggleWishContext;
   bindWishWindowHandle(wishPanel.querySelector('.wish-panel-top'),false);
-  bindWishWindowHandle(wishPanel,false);
   bindWishWindowHandle(wishPanel.querySelector('.wish-resize'),true);
   window.addEventListener('resize',layoutWishWindow);
   wishPanel.addEventListener('click',event=>{
