@@ -1357,12 +1357,24 @@ function flowToSkillSpec(flow){
   const chainSteps=chain.map(id=>{
     const node=byId.get(id),tool=toolOf(node),values={};
     for(const [key,value] of Object.entries(node.params||{})){
-      if(typeof value==='string'&&value.trim().startsWith('$'))continue;
+      if(typeof value==='string'){
+        const trimmed=value.trim();
+        if(trimmed.startsWith('$')){
+          const solo=trimmed.match(/^\$\{([A-Za-z_][^}]*)\}$/);
+          const root=solo?solo[1].split('.')[0].split('[')[0]:null;
+          if(solo&&!byId.has(root)){
+            const name=publishParamName(root,used);
+            if(!params.some(item=>item.name===name))params.push({name,type:'string',required:true,label:root.slice(0,20)});
+            values[key]='${'+name+'}';
+          }
+          continue;
+        }
+      }
       if(value===undefined||value===null||value==='')continue;
       values[key]=value;
     }
     for(const [from,to,field] of edges.concat(feedEdges)){
-      if(to!==id||!field)continue;
+      if(to!==id||!field||field==='after')continue;
       const source=byId.get(from),sourceTool=toolOf(source);
       if(publishNonToolIds.has(sourceTool?.id)){
         const name=publishParamName(field,used);
@@ -2151,6 +2163,8 @@ function validationIssues(flow){
     if(!getTool(byId.get(from).type)||!getTool(byId.get(to).type))continue;
     const target=getTool(byId.get(to).type);
     if(field===undefined&&!target.whale)continue;
+    // after 是顺序边（实线=先后），不是数据口。任何工具都可能有它，别当端口校验。
+    if(field==='after')continue;
     if(!inputPorts(target).some(port=>port.field===field)){
       problems.push({nodeId:to,invalidField:field,message:'输入端口已不存在，请调整连线。'});
       continue;
@@ -3861,7 +3875,7 @@ function groupPlan(flow,group){
   const external=new Set();
   for(const node of (flow.nodes||[]).filter(n=>ids.has(n.id))){
     const text=JSON.stringify(node.params||{});
-    for(const hit of text.matchAll(/\\$\\{([A-Za-z_][^}]*)\\}/g)){
+    for(const hit of text.matchAll(/\$\{([A-Za-z_][^}]*)\}/g)){
       const root=hit[1].split('.')[0].split('[')[0];
       if(!ids.has(root))external.add(root);
     }
@@ -3875,6 +3889,46 @@ function groupPlan(flow,group){
     plan.spec.name=String(group.name||'组').slice(0,70)+' · 组跑';
   }
   return {ok:problems.length===0,problems,spec:plan.spec};
+}
+function flowRealPlan(flow){
+  const plan=flowToSkillSpec(flow);
+  const problems=plan.problems.slice();
+  if(!problems.length){
+    plan.spec.id=('canvas-real-'+String(flow.id||'flow')).replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,64);
+    plan.spec.name=String(flow.name||'画布').slice(0,60)+' · 实跑';
+  }
+  const params=Array.isArray(plan.spec.params)?plan.spec.params:[];
+  return {ok:problems.length===0,problems,spec:plan.spec,params};
+}
+function runRealFlow(flow,view,button){
+  const plan=flowRealPlan(flow);
+  if(!plan.ok){
+    showDialog('这张图现在还跑不了','<ul>'+plan.problems.map(item=>'<li>'+safe(item)+'</li>').join('')+'</ul><p class="muted">画布本身没动。</p><div class="actions">'+closeButton+'</div>');
+    return;
+  }
+  const values={};
+  for(const p of plan.params){
+    const raw=window.prompt(String(p.label||p.name)+'：实跑要一个值（空着会缺参数）','');
+    if(raw===null){view.status='实跑取消了。';return;}
+    values[p.name]=raw;
+  }
+  const was=button?button.textContent:'';
+  const done=text=>{if(button){button.disabled=false;button.textContent=text||was;}};
+  if(button){button.disabled=true;button.textContent='派中…';}
+  view.status='真派出去了，结果会自己回来。';
+  fetch('/plugins/thinking-space/publish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec})})
+    .then(r=>r.json())
+    .then(pr=>{
+      if(!pr||!pr.ok)throw new Error((pr&&pr.error)||'没存进技能库。');
+      return fetch('/plugins/thinking-space/skill-rerun',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec.id,params:values,wish:'实跑 · '+String(flow.name||'画布').slice(0,60)})});
+    })
+    .then(r=>r.json())
+    .then(rr=>{
+      if(rr&&rr.ok){done('已派');view.status='已派 '+String(rr.runId||'')+' · '+String(rr.status||'')+'，跑完自己回来。';}
+      else{done('没跑起来');if(button)button.title=(rr&&rr.error)||'';view.status='实跑失败：'+String((rr&&rr.error)||'未知原因');}
+      renderEditor();
+    })
+    .catch(err=>{done('没跑起来');if(button)button.title=err.message;view.status='实跑失败：'+err.message;renderEditor();});
 }
 function showGroupProblems(title,problems){
   showDialog(title,'<ul>'+problems.map(item=>'<li>'+safe(item)+'</li>').join('')+'</ul><p class="muted">画布本身没动。</p><div class="actions">'+closeButton+'</div>');
@@ -3998,7 +4052,7 @@ function renderEditor(){
   }
   const width=Math.max(880,...flow.nodes.map(node=>node.x+230));
   const height=Math.max(440,...flow.nodes.map(node=>node.y+190));
-  main.innerHTML=`<div class="toolbar flow-toolbar"><h1 title="${safe(flow.name)}">${safe(flow.name)}</h1><span class="flow-kind" data-node-kind="${flow.compound?"compound":"function"}" title="${safe(flow.note||"")}">${flow.catalogCode?safe(flow.catalogCode)+" · ":""}${flow.compound?"复合功能":"独立功能"}</span><div class="flow-actions">${view.returnTo?'<button data-action="return-canvas">返回上级画布</button>':''}${zoomControls(view)}<button data-action="undo-canvas" title="Ctrl+Z" ${view.history?.length?"":"disabled"}>撤销</button><button data-action="redo-canvas" title="Ctrl+Shift+Z" ${view.future?.length?"":"disabled"}>重做</button><button data-action="group-mode"${view.groupMode?' class="primary"':''} title="在空白处拖一个框，圈住要成组的节点">框选成组</button><button data-action="clean-idle-nodes" title="清理没有任何连线的节点">清理空闲节点</button><button data-action="delete-selection" class="delete-selection" hidden>删除</button>${flow.demo?scenarioControls(flow,view):""}<button data-action="drawer" aria-expanded="${view.palette!==false}">节点栏</button><button data-action="save-canvas">保存画布</button><button data-flow-publish="${safe(flow.id)}">发布到思维空间</button><button data-flow-run="${flow.id}">运行表单</button><button data-action="show-wish" class="wish-launch-button" aria-expanded="${view.panel==="wish"}">聊聊${wishUnread?" ("+wishUnread+")":""}</button><button class="primary" data-action="run" ${view.running?"disabled":""}>${view.running?"模拟运行中…":"试跑"}</button></div>${chatRunPreview(flow,view)}</div><div class="editor">${view.palette===false?"":paletteMarkup(flow)+panelSplitter("palette","调整节点栏宽度")}<div class="viewport" data-flow="${flow.id}"><div class="board" data-zoom="${view.zoom||1}" style="zoom:${view.zoom||1};min-width:max(${width}px, calc(100% + 360px));min-height:max(${height}px, calc(100% + 240px))"><canvas aria-hidden="true"></canvas>${groupMarkup(flow)}${flow.nodes.map(node=>nodeMarkup(node,view)).join('')}</div><div class="status" role="status">${safe(view.status||'点击节点或连线选中 · 拖动空白处平移画布')}</div></div>${view.panel?panelSplitter("side","调整右侧栏宽度")+'<aside class="side"></aside>':''}</div>`;
+  main.innerHTML=`<div class="toolbar flow-toolbar"><h1 title="${safe(flow.name)}">${safe(flow.name)}</h1><span class="flow-kind" data-node-kind="${flow.compound?"compound":"function"}" title="${safe(flow.note||"")}">${flow.catalogCode?safe(flow.catalogCode)+" · ":""}${flow.compound?"复合功能":"独立功能"}</span><div class="flow-actions">${view.returnTo?'<button data-action="return-canvas">返回上级画布</button>':''}${zoomControls(view)}<button data-action="undo-canvas" title="Ctrl+Z" ${view.history?.length?"":"disabled"}>撤销</button><button data-action="redo-canvas" title="Ctrl+Shift+Z" ${view.future?.length?"":"disabled"}>重做</button><button data-action="group-mode"${view.groupMode?' class="primary"':''} title="在空白处拖一个框，圈住要成组的节点">框选成组</button><button data-action="clean-idle-nodes" title="清理没有任何连线的节点">清理空闲节点</button><button data-action="delete-selection" class="delete-selection" hidden>删除</button>${flow.demo?scenarioControls(flow,view):""}<button data-action="drawer" aria-expanded="${view.palette!==false}">节点栏</button><button data-action="save-canvas">保存画布</button><button data-flow-publish="${safe(flow.id)}">发布到思维空间</button><button data-flow-run="${flow.id}">运行表单</button><button data-action="show-wish" class="wish-launch-button" aria-expanded="${view.panel==="wish"}">聊聊${wishUnread?" ("+wishUnread+")":""}</button><button data-action="run-real" title="把这张图发布成技能，真跑一遍（要 1 分钟以上）">实跑</button><button class="primary" data-action="run" ${view.running?"disabled":""}>${view.running?"模拟运行中…":"试跑"}</button></div>${chatRunPreview(flow,view)}</div><div class="editor">${view.palette===false?"":paletteMarkup(flow)+panelSplitter("palette","调整节点栏宽度")}<div class="viewport" data-flow="${flow.id}"><div class="board" data-zoom="${view.zoom||1}" style="zoom:${view.zoom||1};min-width:max(${width}px, calc(100% + 360px));min-height:max(${height}px, calc(100% + 240px))"><canvas aria-hidden="true"></canvas>${groupMarkup(flow)}${flow.nodes.map(node=>nodeMarkup(node,view)).join('')}</div><div class="status" role="status">${safe(view.status||'点击节点或连线选中 · 拖动空白处平移画布')}</div></div>${view.panel?panelSplitter("side","调整右侧栏宽度")+'<aside class="side"></aside>':''}</div>`;
   const viewport=main.querySelector('.viewport');
   viewport.scrollLeft=view.x||0; viewport.scrollTop=view.y||0;
   viewport.onscroll=()=>{view.x=viewport.scrollLeft;view.y=viewport.scrollTop;};
@@ -4748,7 +4802,7 @@ document.addEventListener('click',event=>{
       view.panel='run';renderEditor();
       main.querySelector(`[data-run-node="${CSS.escape(nodeId)}"]`)?.scrollIntoView({block:'nearest'});
       break;
-    case 'run':if(view.running||!preflightCanvas(flow,view))break;if(flow.compound||flow.demo||flow.nodes.some(node=>getTool(node.type).whale))runWhale(flow,view);else run(flow,view);break;
+    case 'run':if(view.running||!preflightCanvas(flow,view))break;if(flow.compound||flow.demo||flow.nodes.some(node=>getTool(node.type).whale))runWhale(flow,view);else run(flow,view);break;case 'run-real':if(view.running)break;runRealFlow(flow,view,button);break;
     case 'next-page':nextPage(flow,view);break;
   }
 });

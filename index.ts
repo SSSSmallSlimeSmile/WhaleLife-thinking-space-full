@@ -222,8 +222,9 @@ function validateSkill(id: unknown, spec: unknown, catalog: Map<string, ToolCont
     const toolSchema: any = record(tool.inputSchema) ? tool.inputSchema : {};
     const { properties, required, additionalProperties } = toolSchema;
     if (Array.isArray(required) && required.some(key => !Object.hasOwn(item.params as JsonObject, key))) throw new Error(item.id + " 缺少工具必填参数。");
-    if (additionalProperties === false && record(properties) && Object.keys(item.params).some(key => !Object.hasOwn(properties, key)))
-      throw new Error(item.id + " 含有工具未声明的参数。");
+    const extraKeys = additionalProperties === false && record(properties) ? Object.keys(item.params).filter(key => !Object.hasOwn(properties, key)) : [];
+    if (extraKeys.length)
+      throw new Error(item.id + " 含有工具未声明的参数：" + extraKeys.join("、") + "。");
     const whenRaw = (item as any).when;
     const foreachRaw = (item as any).foreach;
     if (whenRaw !== undefined && (typeof whenRaw !== "string" || !whenRaw.trim() || whenRaw.length > 200))
