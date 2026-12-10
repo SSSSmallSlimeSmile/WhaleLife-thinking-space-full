@@ -335,7 +335,8 @@ async function runParallelSteps(
     const upstream = step.dependsOn.find(id => completed.get(id)?.status !== "ok");
     if (upstream !== undefined) {
       result.status = "skipped";
-      result.error = "上游 " + upstream + " 失败，这一步没跑";
+      // 上游可能是「结果未知」，说成失败会让人以为确定没干成。
+      result.error = "上游 " + upstream + (completed.get(upstream)?.status === "uncertain" ? " 结果未知，这一步没跑" : " 没有跑成，这一步没跑");
       return;
     }
     if (signal?.aborted) {
@@ -358,9 +359,11 @@ async function runParallelSteps(
     const business = record(output) && output.status === "error" ? output.error : null;
     const failure = business ?? smellBusinessFailure(output);
     if (failure || (record(output) && output.status === "error")) {
-      result.status = "failed";
-      result.error = typeof failure === "string" ? failure
+      const message = typeof failure === "string" ? failure
         : (record(failure) ? [failure.code, failure.message].filter(Boolean).join("：") : "") || "工具返回了业务错误。";
+      // 并行这条路同样分不清「没等到」和「真失败」时，别把它记成确定失败。
+      result.status = UNSURE_RE.test(message) ? "uncertain" : "failed";
+      result.error = message;
       return;
     }
     result.output = output;
@@ -374,7 +377,7 @@ async function runParallelSteps(
           await runStep(step, result);
         } catch (error) {
           result.error = error instanceof Error ? error.message : String(error);
-          result.status = /超时|timeout|结果未知/i.test(result.error) ? "uncertain" : "failed";
+          result.status = UNSURE_RE.test(result.error) ? "uncertain" : "failed";
         }
         finish(result);
       }
@@ -2997,7 +3000,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           } catch (error) {
             const elapsedMs = Date.now() - started;
             const message = error instanceof Error ? error.message : String(error);
-            const status: RunStatus = /超时|timeout|结果未知/i.test(message) ? "uncertain" : "failed";
+            const status: RunStatus = UNSURE_RE.test(message) ? "uncertain" : "failed";
             steps.push({ id: tag, tool: step.tool, plugin: step.plugin, status, elapsedMs, input, output: null, error: message, ...(attempts.length ? { attempts } : {}) });
             lastStatus = status;
             stepBroke = true;
