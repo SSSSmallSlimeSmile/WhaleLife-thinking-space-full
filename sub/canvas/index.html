@@ -239,6 +239,20 @@ dialog:has(.inventory-source,.node-dialog-page){max-width:min(760px,92vw)}
 .editor>.side{
   width:auto;max-width:none;flex:0 0 clamp(min(165px,27%),var(--side-width,390px),44%);
 }
+.editor{position:relative}
+.editor>.palette{
+  position:absolute;left:0;top:0;bottom:0;z-index:30;
+  width:clamp(min(140px,24%),var(--palette-width,220px),44%);
+  max-width:none;flex:none;
+  border-radius:0 12px 12px 0;
+  box-shadow:12px 0 28px -14px #000a;
+}
+.editor>.panel-splitter[data-panel-width="palette"]{
+  position:absolute;top:0;bottom:0;z-index:31;width:9px;margin-left:-9px;
+  left:clamp(min(140px,24%),var(--palette-width,220px),44%);
+  background:transparent;
+}
+.editor>.panel-splitter[data-panel-width="palette"]::after{height:34px}
 .editor>.viewport{min-width:0}
 #palette-nodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,145px),1fr));gap:8px}
 .palette #palette-nodes .card{min-width:0;margin:0}
