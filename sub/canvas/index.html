@@ -5414,7 +5414,7 @@ function applyWishScroll(box){
   else if(wishScrollIntent==='restore')box.scrollTop=Math.min(wishScroll,Math.max(0,box.scrollHeight-box.clientHeight));
   else box.scrollTop=wishScroll;
 }
-let wishFloating=false,wishBounds=null;
+let wishFloating=true,wishBounds=null; /* 默认悬浮窗，不挤画布 */
 function constrainWishBounds(bounds,viewportWidth,viewportHeight){
   const width=Math.max(Math.min(320,viewportWidth),Math.min(bounds.width,viewportWidth));
   const height=Math.max(Math.min(350,viewportHeight),Math.min(bounds.height,viewportHeight));
@@ -5422,16 +5422,26 @@ function constrainWishBounds(bounds,viewportWidth,viewportHeight){
     x:Math.max(0,Math.min(bounds.x,viewportWidth-width)),
     y:Math.max(0,Math.min(bounds.y,viewportHeight-height))};
 }
+function defaultWishBounds(){
+  const vw=document.documentElement.clientWidth,vh=window.innerHeight;
+  const width=Math.min(440,Math.max(320,vw-48));
+  const height=Math.min(640,Math.max(420,vh-140));
+  return {x:Math.max(12,vw-width-32),y:72,width,height};
+}
 function ensureWishBounds(){
   if(wishBounds)return true;
   if(!wishPanel)return false;
   const r=wishPanel.getBoundingClientRect();
-  if(!r.width||!r.height)return false;
-  wishBounds={x:r.left,y:r.top,width:r.width,height:r.height};
+  const vw=document.documentElement.clientWidth,vh=window.innerHeight;
+  // 刚展开时可能量到「还没定位」的静态位置（左上角、撑满整屏），那种不用，退回默认右上角
+  const sane=r.width>=320&&r.height>=380&&r.height<=vh-16&&(r.left>0||r.top>0)&&r.right<=vw+1;
+  wishBounds=sane?{x:r.left,y:r.top,width:r.width,height:r.height}:defaultWishBounds();
   return true;
 }
 function layoutWishWindow(){
   if(!wishPanel||!wishPanel.classList.contains('floating'))return;
+  const vh=window.innerHeight;
+  if(wishBounds&&(wishBounds.y<0||wishBounds.x<0||wishBounds.height>vh-16||wishBounds.width<320))wishBounds=null;
   if(!ensureWishBounds())return;
   wishBounds=constrainWishBounds(wishBounds,document.documentElement.clientWidth,window.innerHeight);
   const {x,y,width,height}=wishBounds;
@@ -5487,7 +5497,7 @@ function bindWishWindowHandle(handle,resize){
     if(event.button!==0)return;
     if(wishDragging)return;
     if(wishPanel.classList.contains('docked'))return;
-    if(event.target.closest('button,input,textarea,select,a,label,summary,.wish-resize,.wish-messages,.wish-draft,.wish-draft-actions'))return;
+    if(!resize&&event.target.closest('button,input,textarea,select,a,label,summary,.wish-resize,.wish-messages,.wish-draft,.wish-draft-actions'))return;
     if(!wishPanel.classList.contains('floating')){wishPanel.classList.add('floating');wishFloating=true;}
     if(!ensureWishBounds())return;
     event.preventDefault();
