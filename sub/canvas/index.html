@@ -799,7 +799,7 @@ function simulateInventory(tool,input){
 const whaleData=JSON.parse(document.querySelector('#whale-fixtures').textContent);
 const whaleLabels={surf_search:'搜索网页',surf_read:'读取网页',comfy_generate:'ComfyUI 出图',chime_test:'提示音预览'};
 const whalePlugins={surf:'网上冲浪',comfy:'生图',chime:'提示音'};
-const whaleFields={query:'关键词',limit:'结果数量',url:'网页链接',uri:'网页链接',pageRef:'页面引用',offset:'正文偏移',prompt:'提示词',negative:'负面提示词',workflow:'工作流',width:'宽度',height:'高度',seed:'种子',extra:'其它填写槽',value:'文本',note:'生成结果',after:'完成信号'};
+const whaleFields={query:'关键词',limit:'结果数量',url:'网页链接',uri:'网页链接',pageRef:'页面引用',offset:'正文偏移',prompt:'提示词',negative:'负面提示词',workflow:'工作流',width:'宽度',height:'高度',seed:'种子',extra:'其它填写槽',value:'文本',text:'内容',note:'生成结果',after:'完成信号'};
 const whaleTools=Object.fromEntries(whaleData.catalog.map(contract=>[contract.name,{
   id:contract.name, name:whaleLabels[contract.name], plugin:whalePlugins[contract.plugin],
   category:contract.category||({surf:'查询',chime:'动作'}[contract.plugin]),
@@ -808,6 +808,7 @@ const whaleTools=Object.fromEntries(whaleData.catalog.map(contract=>[contract.na
 for(const [id,name,fields,output] of [
   ['input_text','文本输入',{},'文本'],['pick_first_url','取首条链接',{url:{type:'string'}},'链接'],
   ['display_text','展示文本',{value:{type:'string'}},null],
+  ['session_post','发送到会话',{text:{type:'string'}},'完成信号'],
   ['display_image_placeholder','图片预览',{note:{type:'string'}},'完成信号'],
 ]){
   whaleTools[id]={id,name,plugin:'网页内置',category:'流程',whale:true,fields,output};
@@ -1339,7 +1340,7 @@ function nodePurposes(tool){
   const groups=[];
   if(['message','input_text','qq_group_input'].includes(tool.id)||tool.category==='输入')groups.push('input');
   if(tool.id==='qq_group_input'||tool.category==='事件')groups.push('event');
-  if(['reply','ticket','qq_group_output','display_text','display_image_placeholder','chime_test','archive_preview'].includes(tool.id)
+  if(['reply','ticket','qq_group_output','session_post','display_text','display_image_placeholder','chime_test','archive_preview'].includes(tool.id)
     ||['动作','输出'].includes(tool.category)||['mouth_say','speak','qq_send_image','qq_send_meme'].includes(tool.name))groups.push('output');
   const metadata=contractFor(tool);
   for(const role of metadata?.roles||[]){
@@ -1362,7 +1363,7 @@ function flowPurposes(flow,seen=new Set()){
   }
   return [...groups];
 }
-const publishNonToolIds=new Set(['message','input_text','qq_group_input','reply','ticket','qq_group_output','display_text','display_image_placeholder','result_note','kan_prompt','kan_compose','archive_preview']);
+const publishNonToolIds=new Set(['message','session_post','input_text','qq_group_input','reply','ticket','qq_group_output','display_text','display_image_placeholder','result_note','kan_prompt','kan_compose','archive_preview']);
 let pendingPublish=null;
 function publishParamName(base,used){
   let name=String(base||'entry').replace(/[^\p{L}\p{N}_-]/gu,'_');
@@ -4017,7 +4018,6 @@ function pushRunResult(hit){
     }
     const summary=lines.join('\n');
     wishMessages.push({role:'assistant',text:summary});
-    announceRunResult(summary);
     if(wishMessages.length>200)wishMessages.splice(0,wishMessages.length-200);
     saveWishLog();
     drawWish();
@@ -4037,6 +4037,30 @@ function announceRunResult(summary){
     });
   }).catch(()=>{}).then(()=>{runAnnouncing=false;});
 }
+// 图里挂了这个节点，实跑跑完才把最后一步的输出送到主会话。
+function flowHasSessionPost(flow){
+  return Boolean(flow&&Array.isArray(flow.nodes)&&flow.nodes.some(node=>node&&node.type==='session_post'));
+}
+function lastStepText(hit){
+  const evs=(hit.events||[]).filter(e=>e&&e.id);
+  const ok=evs.filter(e=>e.status==='ok');
+  const last=ok.length?ok[ok.length-1]:evs[evs.length-1];
+  if(!last)return '';
+  const line=runResultLine(last);
+  if(line)return line;
+  const out=last.detail&&last.detail.output;
+  if(typeof out==='string'&&out.trim())return out.trim().slice(0,400);
+  if(out&&typeof out==='object')return JSON.stringify(out).slice(0,400);
+  return '';
+}
+function announceLastStep(flow,hit){
+  try{
+    if(!flowHasSessionPost(flow))return;
+    const text=lastStepText(hit);
+    if(!text)return;
+    announceRunResult(text);
+  }catch(e){}
+}
 function watchRealRun(plan,flow,view){
   const skillId=String(plan&&plan.spec&&plan.spec.id||'');
   if(!skillId)return {stop(){},finish(){}};
@@ -4050,7 +4074,7 @@ function watchRealRun(plan,flow,view){
     }
     view.results=rows;
     if(hit.live)view.status='实跑中 · 跑到 '+rows.filter(x=>x.state==='成功').length+'/'+rows.length;
-    else{flashStatus(view,'实跑结束 · '+String(hit.status||''));if(!pushed){pushed=true;pushRunResult(hit);}}
+    else{flashStatus(view,'实跑结束 · '+String(hit.status||''));if(!pushed){pushed=true;pushRunResult(hit);announceLastStep(flow,hit);}}
     renderCanvasRunStates(view);
     schedulePulse();
   };
