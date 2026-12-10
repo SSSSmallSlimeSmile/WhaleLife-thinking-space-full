@@ -400,7 +400,8 @@ button.market-entry{background:transparent}
 .rg-row-sub{font-size:10px;font-weight:400;opacity:.55;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:900px){.fb-shell{grid-template-columns:1fr}.fb-side{position:static;max-height:none}}
 .node-group{position:absolute;border:1px dashed var(--accent);border-radius:14px;background:transparent;z-index:0;pointer-events:none;opacity:.75}
-.node-group-head{position:absolute;left:0;top:0;height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:12px;color:var(--muted);pointer-events:auto;cursor:grab;user-select:none;border-radius:14px 14px 0 0}
+.node-group-head{position:absolute;left:0;top:0;height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:12px;color:var(--muted);pointer-events:auto;cursor:grab;user-select:none;border-radius:14px 14px 0 0;background:var(--panel);z-index:2;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.node-group-head .ng-count{font-size:11px;color:var(--muted);white-space:nowrap}
 .node-group-head:hover{background:var(--hover)}
 .node-group-head strong{color:var(--ink);font-weight:600}
 .node-group-head button{border:0;background:transparent;padding:0 4px;color:var(--muted);cursor:pointer;font-size:14px;line-height:1}
@@ -3841,7 +3842,7 @@ function runGroup(flow,view,group,button){
     .catch(err=>{done('没跑起来');if(button)button.title=err.message;});
 }
 function groupMarkup(flow){
-  return groupList(flow).filter(g=>g&&Array.isArray(g.nodes)&&g.nodes.length).map(g=>'<section class="node-group" data-group="'+safe(g.id)+'"><div class="node-group-head"><strong>'+safe(g.name||'组')+'</strong><span class="ng-run" data-group-run="'+safe(g.id)+'"></span><span class="ng-count" data-group-count="'+safe(g.id)+'"></span><button type="button" class="ng-btn" data-action="group-lint" data-group="'+safe(g.id)+'" title="检查这组能不能单跑">检查</button><button type="button" class="ng-btn" data-action="group-run" data-group="'+safe(g.id)+'" title="只跑这一组">跑</button><button type="button" data-action="ungroup" data-group="'+safe(g.id)+'" title="解散这组">×</button></div></section>').join('');
+  return groupList(flow).filter(g=>g&&Array.isArray(g.nodes)&&g.nodes.length).map(g=>'<section class="node-group" data-group="'+safe(g.id)+'"><div class="node-group-head"><strong>'+safe(g.name||'组')+'</strong><span class="ng-run" data-group-run="'+safe(g.id)+'"></span><span class="ng-count" data-group-count="'+safe(g.id)+'"></span><button type="button" class="ng-btn" data-action="group-lint" data-group="'+safe(g.id)+'" title="检查这组能不能单跑">检查</button><button type="button" class="ng-btn" data-action="group-run" data-group="'+safe(g.id)+'" title="只跑这一组">跑</button><button type="button" class="ng-btn" data-action="group-rename" data-group="'+safe(g.id)+'" title="改名">✎</button><button type="button" class="ng-btn" data-action="ungroup" data-group="'+safe(g.id)+'" title="解散这组">×</button></div></section>').join('');
 }
 function positionGroups(){
   const board=main.querySelector('.board');if(!board)return;
@@ -4672,6 +4673,7 @@ document.addEventListener('click',event=>{
     case 'group-mode':view.groupMode=!view.groupMode;view.status=view.groupMode?'在画布空白处拖一个框，圈住要成组的节点。':'已退出框选。';renderEditor();break;
     case 'group-lint':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;const plan=groupPlan(flow,g);if(plan.ok){view.status='这组检查过了，'+plan.spec.steps.length+' 步，可以单跑。';renderEditor();}else showGroupProblems('这组现在还跑不了',plan.problems);break;}
     case 'group-run':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;runGroup(flow,view,g,button);break;}
+    case 'group-rename':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;const next=window.prompt('这组叫什么？',g.name||'组');if(next===null)break;const nm=String(next).trim().slice(0,24);if(!nm)break;g.name=nm;view.status='这组改叫「'+nm+'」。';rememberCanvas(flow);persist();renderEditor();break;}
     case 'ungroup':{const gid=button.dataset.group;const before=(flow.groups||[]).length;flow.groups=(flow.groups||[]).filter(g=>g.id!==gid);view.status=before!==(flow.groups||[]).length?'已解散这组。':'这组已经不在了。';rememberCanvas(flow);persist();renderEditor();break;}
     case 'clean-idle-nodes':cleanIdleNodes(flow,view);break;
     case 'node-run-result':
