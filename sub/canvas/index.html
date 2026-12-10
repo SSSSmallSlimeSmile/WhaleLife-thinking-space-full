@@ -1236,7 +1236,8 @@ function renderNodePage(modal=false){
 function avoidWishOverlap(root){
   if(!wishPanel||wishPanel.hidden)return;
   if(wishPanel.classList.contains('docked'))return;
-  if(!wishPanel.classList.contains('floating')){wishPanel.classList.add('floating');wishFloating=true;}
+  if(!wishFloating)return; /* 侧栏态不翻成浮窗；只有本来就是浮窗才避让 */
+  wishPanel.classList.add('floating');
   if(wishUserMoved)return;
   if(!ensureWishBounds())return;
   layoutWishWindow();
