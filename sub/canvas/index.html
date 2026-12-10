@@ -3712,9 +3712,10 @@ function computeGroupRunStats(flow){
   const view=views[flow.id]||{};
   const results=new Map();
   for(const row of (view.results||[])){if(!row||!row.nodeId)continue;results.set(row.nodeId,row.state||'');}
-  const traceNodes=(view.lastRunCanvas&&Array.isArray(view.lastRunCanvas.nodes))?view.lastRunCanvas.nodes:null;
   for(const g of groups){
     if(!g||!Array.isArray(g.nodes)||!g.nodes.length)continue;
+    const trace=view.lastRunByGroup?.get(g.id);
+    const traceNodes=Array.isArray(trace?.canvas?.nodes)?trace.canvas.nodes:null;
     let total=0,ok=0,failed=0,running=0,skipped=0;
     for(const id of g.nodes){
       const state=results.get(id);
@@ -3755,9 +3756,14 @@ async function refreshGroupProgress(){
     if(r.ok){
       const d=await r.json();
       const groups=Array.isArray(d.groups)?d.groups:[];
-      const mine=groups.filter(g=>g.canvas&&g.canvas.flowId===flow.id)[0];
+      const byGroup=new Map();
+      for(const g of groups){
+        if(g?.group?.flowId===flow.id&&g.group.groupId&&!byGroup.has(g.group.groupId)){
+          byGroup.set(g.group.groupId,g);
+        }
+      }
       const view=views[flow.id];
-      if(view)view.lastRunCanvas=mine&&mine.canvas?mine.canvas:null;
+      if(view)view.lastRunByGroup=byGroup;
     }
   }catch{}
   groupRunStats=computeGroupRunStats(flow);
@@ -3812,7 +3818,8 @@ function runGroup(flow,view,group,button){
     .then(r=>r.json())
     .then(pr=>{
       if(!pr||!pr.ok)throw new Error((pr&&pr.error)||'没存进技能库。');
-      return fetch('/plugins/thinking-space/skill-rerun',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec.id,params:{},wish:'组跑 · '+String(group.name||'组').slice(0,60)})});
+      return fetch('/plugins/thinking-space/skill-rerun',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec.id,params:{},wish:'组跑 · '+String(group.name||'组').slice(0,60),
+        originFlow:String(flow.id||''),originGroup:String(group.id||'')})});
     })
     .then(r=>r.json())
     .then(rr=>{

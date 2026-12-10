@@ -407,7 +407,7 @@ type CanvasSnap = {
   nodes: { id: string; name: string; plugin: string; category?: string; x?: number; y?: number; status?: string }[];
   edges: { from: string; to: string; label?: string }[];
 };
-type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string; canvas?: CanvasSnap; live?: boolean; given?: JsonObject; feed?: JsonObject; resumedFrom?: string; parallel?: boolean; layers?: unknown; totalSteps?: number; revision?: number };
+type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string; canvas?: CanvasSnap; group?: { flowId: string; groupId: string }; live?: boolean; given?: JsonObject; feed?: JsonObject; resumedFrom?: string; parallel?: boolean; layers?: unknown; totalSteps?: number; revision?: number };
 
 function snapshotFeed(previous: Map<string, unknown>): { feed?: JsonObject } {
   try {
@@ -3503,6 +3503,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       edges,
       // 跑这次时的画布快照；没有就不写这个字段，页面自己判断「没同步过」。
       ...(t.canvas ? { canvas: t.canvas } : {}),
+      ...(t.group ? { group: t.group } : {}),
       // 整轮就拦下、一步没派时（缺参数、没确认副作用、工具不可用），原因在 t.error 里。
       // 不带上它，组卡只能显示「0 步」，看不出为什么没跑。
       ...(t.error ? { error: t.error } : {}),
@@ -3961,6 +3962,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const pick = (k: string) => (typeof body?.get === "function" ? body.get(k) : body?.[k]);
       const skillId = String(pick("skill") ?? "").trim();
       const wish = String(pick("wish") ?? "").trim().slice(0, 200);
+      const originFlow = String(pick("originFlow") ?? "").trim();
+      const originGroup = String(pick("originGroup") ?? "").trim();
       let given = pick("params");
       if (typeof given === "string") { try { given = JSON.parse(given); } catch { given = null; } }
       const params = record(given) ? given : {};
@@ -3976,6 +3979,13 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       } as any, { permission: "ask", origin: { plugin: "thinking-space", action: "canvas_rerun" } } as any);
       const result = raw && record(raw) && Object.hasOwn(raw, "result") ? (raw as any).result : raw;
       const runId = result && record(result) && typeof result.runId === "string" ? result.runId : "";
+      if (runId && originFlow && originGroup) {
+        const hit = traces.get(runId);
+        if (hit) {
+          hit.group = { flowId: originFlow, groupId: originGroup };
+          persistTrace(runId, hit);
+        }
+      }
       return sendJson(200, { ok: true, runId, status: (result && (result as any).status) || "", error: (result && (result as any).error) || "" });
     } catch (error) {
       return sendJson(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
