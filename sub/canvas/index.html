@@ -3900,6 +3900,61 @@ function flowRealPlan(flow){
   const params=Array.isArray(plan.spec.params)?plan.spec.params:[];
   return {ok:problems.length===0,problems,spec:plan.spec,params};
 }
+// 实跑是长活：请求要等整条跑完才返回，中途画布什么都拿不到。
+// 所以另起一路轮询 /traces，找这条技能的 live 记录，把每步状态映射回画布节点。
+// 步骤 id 就是画布节点 id（flowToSkillSpec 用的就是节点 id），直接对得上。
+const REAL_STATE={ok:'成功',running:'运行中',failed:'失败',skipped:'已跳过',uncertain:'结果未知',pending:'待跑'};
+// 同一个技能 id 会被反复实跑，历史记录都还在。所以只认 live:true 那条，
+// 否则第一拍就会命中上一次的旧记录，看着像「一开始就结束了」。
+function watchRealRun(plan,flow,view){
+  const skillId=String(plan&&plan.spec&&plan.spec.id||'');
+  if(!skillId)return {stop(){},finish(){}};
+  let timer=0,stopped=false,runId='';
+  const stop=()=>{stopped=true;if(timer){clearInterval(timer);timer=0;}};
+  const apply=hit=>{
+    const rows=[];
+    for(const ev of (hit.events||[])){
+      if(!ev||!ev.id)continue;
+      rows.push({nodeId:String(ev.id),name:String(ev.tool||ev.id),state:REAL_STATE[ev.status]||String(ev.status||''),value:ev.error?String(ev.error):'',steps:null});
+    }
+    view.results=rows;
+    view.status=hit.live?'实跑中 · 跑到 '+rows.filter(x=>x.state==='成功').length+'/'+rows.length:'实跑结束 · '+String(hit.status||'');
+    renderCanvasRunStates(view);
+    schedulePulse();
+  };
+  const fetchGroups=async()=>{
+    const r=await fetch('/plugins/thinking-space/traces?t='+Date.now(),{credentials:'same-origin',cache:'no-store'});
+    if(!r.ok)return [];
+    const d=await r.json();
+    return Array.isArray(d.groups)?d.groups:[];
+  };
+  const tick=async()=>{
+    if(stopped)return;
+    try{
+      const groups=await fetchGroups();
+      if(runId){
+        const mine=groups.find(g=>g&&g.groupId===runId);
+        if(mine){apply(mine);if(mine.live!==true)stop();}
+        return;
+      }
+      const live=groups.find(g=>g&&g.live===true&&g.wish&&g.wish.skill===skillId);
+      if(live){apply(live);}
+    }catch{}
+  };
+  timer=setInterval(()=>{if(!document.hidden)void tick();},2000);
+  void tick();
+  // 请求返回后把 runId 交给轮询：从这一拍起只认这一条，取到终态就停。
+  const finish=async(id)=>{
+    if(id)runId=String(id);
+    try{
+      const groups=await fetchGroups();
+      const mine=runId?groups.find(g=>g&&g.groupId===runId):groups.find(g=>g&&g.live===true&&g.wish&&g.wish.skill===skillId);
+      if(mine)apply(mine);
+    }catch{}
+    setTimeout(stop,4000);
+  };
+  return {stop,finish};
+}
 function runRealFlow(flow,view,button){
   const plan=flowRealPlan(flow);
   if(!plan.ok){
@@ -3916,6 +3971,7 @@ function runRealFlow(flow,view,button){
   const done=text=>{if(button){button.disabled=false;button.textContent=text||was;}};
   if(button){button.disabled=true;button.textContent='派中…';}
   view.status='真派出去了，结果会自己回来。';
+  const watch=watchRealRun(plan,flow,view);
   fetch('/plugins/thinking-space/publish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec})})
     .then(r=>r.json())
     .then(pr=>{
@@ -3924,11 +3980,11 @@ function runRealFlow(flow,view,button){
     })
     .then(r=>r.json())
     .then(rr=>{
-      if(rr&&rr.ok){done('已派');view.status='已派 '+String(rr.runId||'')+' · '+String(rr.status||'')+'，跑完自己回来。';}
-      else{done('没跑起来');if(button)button.title=(rr&&rr.error)||'';view.status='实跑失败：'+String((rr&&rr.error)||'未知原因');}
-      renderEditor();
+      if(rr&&rr.ok){done('已派');view.status='已派 '+String(rr.runId||'')+' · '+String(rr.status||'')+'，跑完自己回来。';void watch.finish(rr.runId);}
+      else{done('没跑起来');watch.stop();if(button)button.title=(rr&&rr.error)||'';view.status='实跑失败：'+String((rr&&rr.error)||'未知原因');}
+      renderEditor();renderCanvasRunStates(view);
     })
-    .catch(err=>{done('没跑起来');if(button)button.title=err.message;view.status='实跑失败：'+err.message;renderEditor();});
+    .catch(err=>{done('没跑起来');watch.stop();if(button)button.title=err.message;view.status='实跑失败：'+err.message;renderEditor();renderCanvasRunStates(view);});
 }
 function showGroupProblems(title,problems){
   showDialog(title,'<ul>'+problems.map(item=>'<li>'+safe(item)+'</li>').join('')+'</ul><p class="muted">画布本身没动。</p><div class="actions">'+closeButton+'</div>');
@@ -4429,6 +4485,7 @@ function travelCanvasHistory(flow,redo){
 }
 function renderCanvasRunStates(view){
   const rows=new Map((view.results||[]).map(row=>[row.nodeId,row]));
+  for(const stale of main.querySelectorAll('.node-run-state'))stale.remove();
   for(const node of main.querySelectorAll('.board .node')){
     const row=rows.get(node.dataset.node);
     if(!row?.state&&!view.running)continue;
