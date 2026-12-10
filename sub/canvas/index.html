@@ -3901,7 +3901,7 @@ function runGroup(flow,view,group,button){
     .catch(err=>{done('没跑起来');if(button)button.title=err.message;});
 }
 function groupMarkup(flow){
-  return groupList(flow).filter(g=>g&&Array.isArray(g.nodes)&&g.nodes.length).map(g=>'<section class="node-group" data-group="'+safe(g.id)+'"><div class="node-group-head"><strong>'+safe(g.name||'组')+'</strong><span class="ng-run" data-group-run="'+safe(g.id)+'"></span><span class="ng-count" data-group-count="'+safe(g.id)+'"></span><button type="button" class="ng-btn" data-action="group-lint" data-group="'+safe(g.id)+'" title="检查这组能不能单跑">检查</button><button type="button" class="ng-btn" data-action="group-run" data-group="'+safe(g.id)+'" title="只跑这一组">跑</button><button type="button" class="ng-btn" data-action="group-rename" data-group="'+safe(g.id)+'" title="改名">✎</button><button type="button" class="ng-btn" data-action="ungroup" data-group="'+safe(g.id)+'" title="解散这组">×</button></div></section>').join('');
+  return groupList(flow).filter(g=>g&&Array.isArray(g.nodes)&&g.nodes.length).map(g=>'<section class="node-group" data-group="'+safe(g.id)+'"><div class="node-group-head"><strong>'+safe(g.name||('组 · '+g.nodes.length+' 格'))+'</strong><span class="ng-run" data-group-run="'+safe(g.id)+'"></span><span class="ng-count" data-group-count="'+safe(g.id)+'"></span><button type="button" class="ng-btn" data-action="group-lint" data-group="'+safe(g.id)+'" title="检查这组能不能单跑">检查</button><button type="button" class="ng-btn" data-action="group-run" data-group="'+safe(g.id)+'" title="只跑这一组">跑</button><button type="button" class="ng-btn" data-action="group-rename" data-group="'+safe(g.id)+'" title="改名">✎</button><button type="button" class="ng-btn" data-action="ungroup" data-group="'+safe(g.id)+'" title="解散这组">×</button></div></section>').join('');
 }
 function positionGroups(){
   const board=main.querySelector('.board');if(!board)return;
@@ -3977,7 +3977,7 @@ function beginGroupSelect(event){
       if(x+n.offsetWidth>rect.left&&x<rect.right&&y+n.offsetHeight>rect.top&&y<rect.bottom)hit.push(n.dataset.node);
     }
     if(hit.length<2){view.status='至少框住两个节点才能成组。';renderEditor();return;}
-    const group={id:'g'+Date.now().toString(36),name:'组 '+((flow.groups||[]).length+1),nodes:hit};
+    const group={id:'g'+Date.now().toString(36),name:'组 '+((flow.groups||[]).length+1)+' · '+hit.length+' 步',nodes:hit};
     flow.groups=[...(flow.groups||[]),group];
     view.status='成组：'+group.name+'（'+hit.length+' 格）';
     rememberCanvas(flow);persist();renderEditor();
