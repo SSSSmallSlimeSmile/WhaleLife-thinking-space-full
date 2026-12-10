@@ -1385,6 +1385,8 @@ ctx.web.page("/plugins/thinking-space/tasks", tasks.handleList, { title: "统一
     };
     const index = new Map<string, number>();
     steps.forEach((step, k) => { if (step && step.id != null) index.set(String(step.id), k); });
+    // 并行技能每步都声明 dependsOn；这时按依赖画分叉，而不是按 next 串成一条直线。
+    const parallel = steps.length > 0 && steps.every((step: any) => Array.isArray(step && step.dependsOn));
     const deps: Set<number>[] = steps.map(() => new Set<number>());
     const refFields: [number, string][][] = steps.map(() => []);
     steps.forEach((step, k) => {
@@ -1396,7 +1398,9 @@ ctx.web.page("/plugins/thinking-space/tasks", tasks.handleList, { title: "统一
           if (j != null && j < k) { deps[k].add(j); refFields[k].push([j, field]); }
         }
       }
-      if (step && step.next != null && index.has(String(step.next))) deps[index.get(String(step.next))!].add(k);
+      if (parallel) {
+        for (const dep of ((step && step.dependsOn) || [])) { const j = index.get(String(dep)); if (j != null && j < k) deps[k].add(j); }
+      } else if (step && step.next != null && index.has(String(step.next))) deps[index.get(String(step.next))!].add(k);
     });
     const depth = new Array(steps.length).fill(0);
     for (let pass = 0; pass < steps.length; pass += 1) {
@@ -1421,6 +1425,13 @@ ctx.web.page("/plugins/thinking-space/tasks", tasks.handleList, { title: "统一
     });
     const edges: any[] = [];
     steps.forEach((step, k) => {
+      if (parallel) {
+        for (const dep of ((step && step.dependsOn) || [])) {
+          const j = index.get(String(dep));
+          if (j != null && j < k) edges.push(["n" + j, "n" + k, "after"]);
+        }
+        return;
+      }
       if (step && step.next != null && index.has(String(step.next))) edges.push(["n" + k, "n" + index.get(String(step.next)), "after"]);
     });
     for (let k = 0; k < steps.length; k += 1) {
