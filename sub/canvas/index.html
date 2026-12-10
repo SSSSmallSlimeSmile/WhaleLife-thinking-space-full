@@ -2949,7 +2949,8 @@ function rgCanvas(g, forceOpen) {
 function rgWishText(g){return String((g&&g.wish&&g.wish.text)||'').trim();}
 function rgHeadMain(g){return rgWishText(g)||String((g&&g.title)||'');}
 function rgHeadSub(g){var w=rgWishText(g);var t=(g&&g.totals)||{};var pre=w?String(g.title||'')+' · ':'';return pre+(t.steps||0)+' 步'+(t.failed?' · '+t.failed+' 失败':'');}
-function rgHeadMeta(g){var w=rgWishText(g);var t=(g&&g.totals)||{};var n=w?String(g.title||''):'';var pre=w?(n.length>26?n.slice(0,26)+'…':n)+' · ':'';return pre+(t.steps||0)+' 步 · '+rgFmt(t.ms||0)+' · '+String((g&&g.groupId)||'');}
+function rgHeadMeta(g){var w=rgWishText(g);var t=(g&&g.totals)||{};var n=w?String(g.title||''):'';var pre=w?(n.length>26?n.slice(0,26)+'…':n)+' · ':'';return pre+(t.steps||0)+' 步 · '+rgFmt(t.ms||0);}
+function rgHeadTip(g){var gid=String((g&&g.groupId)||'');var fid=String((g&&g.flowId)||'');return [gid?'组 '+gid:'',fid?'流程 '+fid:''].filter(Boolean).join(' · ');}
 function rgBody() {
   if (rgState.error) return '<div class="rg-empty">读不到：' + safe(rgState.error) + '</div>';
   if (!rgState.groups.length) return '<div class="rg-empty">还没有回执。跑一条技能，这里就会出现。</div>';
@@ -3065,10 +3066,11 @@ function rgPanelHtml() {
   const total = (g.totals && g.totals.ms) || 0;
   const dirty = g.live || !rgState.dirty[g.groupId] || !g.wish || !g.wish.skill
     ? '' : '<span class="rg-dirty">定义已改</span><button type="button" class="rg-rerun" data-rg-rerun>重跑</button>';
+  const tip = rgHeadTip(g);
   let html = '<div class="rg-panel-head"><span class="rg-dot ' + safe(g.status || 'ok') + '"></span>' +
     '<span class="rg-title" title="' + safe(rgHeadMain(g)) + '">' + safe(rgHeadMain(g)) + '</span>' +
     (g.live ? '<span class="rg-live">运行中</span>' : '') + dirty +
-    '<span class="rg-gmeta">' + safe(rgHeadMeta(g)) + '</span></div>';
+    '<span class="rg-gmeta"' + (tip ? ' title="' + safe(tip) + '"' : '') + '>' + safe(rgHeadMeta(g)) + '</span></div>';
   if (g.error) {
     const whyOpen = !!rgState.why[g.groupId];
     html += '<div class="rg-why' + (whyOpen ? ' open' : '') + '"' + (whyOpen ? '' : ' title="' + safe(g.error) + '"') + '>' +
