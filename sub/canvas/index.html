@@ -3987,10 +3987,40 @@ function flowRealPlan(flow){
 const REAL_STATE={ok:'成功',running:'运行中',failed:'失败',skipped:'已跳过',uncertain:'结果未知',pending:'待跑'};
 // 同一个技能 id 会被反复实跑，历史记录都还在。所以只认 live:true 那条，
 // 否则第一拍就会命中上一次的旧记录，看着像「一开始就结束了」。
+function runResultLine(ev){
+  const out=ev&&ev.detail?ev.detail.output:null;
+  if(!out||typeof out!=='object')return '';
+  if(typeof out.summary==='string'&&out.summary.trim())return out.summary.trim().slice(0,180);
+  if(typeof out.path==='string'&&out.path)return '产出 '+out.path+(out.bytes?'（'+out.bytes+' 字节）':'');
+  if(typeof out.text==='string'&&out.text.trim())return out.text.trim().slice(0,180);
+  return '';
+}
+// 实跑跑完，把结果落进画布聊天框，省得去翻「试跑结果」页签。
+// 只写本地这份记录，不进主会话历史（那要走 core 的通道，没开）。
+function pushRunResult(hit){
+  try{
+    const evs=(hit.events||[]).filter(e=>e&&e.id);
+    if(!evs.length)return;
+    const done=evs.filter(e=>e.status==='ok');
+    const lines=['实跑结束 · '+String(hit.status||'')+' · '+done.length+'/'+evs.length+' 步'];
+    for(const e of evs){
+      const line=runResultLine(e);
+      if(line)lines.push('· '+line);
+    }
+    for(const e of evs){
+      if(e.status==='failed'||e.status==='uncertain')lines.push('· 没成：'+String(e.error||e.id).slice(0,120));
+    }
+    wishMessages.push({role:'assistant',text:lines.join('\n')});
+    if(wishMessages.length>200)wishMessages.splice(0,wishMessages.length-200);
+    saveWishLog();
+    drawWish();
+    if(wishPanel&&wishPanel.hidden){wishUnread=(wishUnread||0)+1;updateWishLauncher();}
+  }catch(e){}
+}
 function watchRealRun(plan,flow,view){
   const skillId=String(plan&&plan.spec&&plan.spec.id||'');
   if(!skillId)return {stop(){},finish(){}};
-  let timer=0,stopped=false,runId='';
+  let timer=0,stopped=false,runId='',pushed=false;
   const stop=()=>{stopped=true;if(timer){clearInterval(timer);timer=0;}};
   const apply=hit=>{
     const rows=[];
@@ -3999,7 +4029,8 @@ function watchRealRun(plan,flow,view){
       rows.push({nodeId:String(ev.id),name:String(ev.tool||ev.id),state:REAL_STATE[ev.status]||String(ev.status||''),value:ev.error?String(ev.error):'',steps:null});
     }
     view.results=rows;
-    if(hit.live)view.status='实跑中 · 跑到 '+rows.filter(x=>x.state==='成功').length+'/'+rows.length;else flashStatus(view,'实跑结束 · '+String(hit.status||''));
+    if(hit.live)view.status='实跑中 · 跑到 '+rows.filter(x=>x.state==='成功').length+'/'+rows.length;
+    else{flashStatus(view,'实跑结束 · '+String(hit.status||''));if(!pushed){pushed=true;pushRunResult(hit);}}
     renderCanvasRunStates(view);
     schedulePulse();
   };
