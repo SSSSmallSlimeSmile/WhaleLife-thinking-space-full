@@ -382,7 +382,7 @@ button.market-entry{background:transparent}
 .io-editor>button{margin-top:2px;font-size:12px}
 
 /* ---- 状态记录两栏（左列表 · 右流程板） ---- */
-.fb-shell{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;align-items:start;padding:8px 14px 24px}
+.fb-shell{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;perspective:1400px;transform-style:preserve-3d;align-items:start;padding:8px 14px 24px}
 .fb-side{position:sticky;top:6px;display:flex;flex-direction:column;gap:8px;height:calc(100dvh - 212px);max-height:calc(100dvh - 212px);padding:10px;border:1px solid var(--rg-line);border-radius:10px;overflow:auto}
 .fb-panel{min-width:0;display:flex;flex-direction:column;gap:8px}
 .fb-bar-mini{display:flex;align-items:center;gap:8px;margin:0}
@@ -474,14 +474,14 @@ button.market-entry{background:transparent}
 <style>
 /* ---- 状态记录（实时，2.5D 卡片）---- */
 .le-wrap{perspective:1000px}
-.le-row{display:flex;flex-wrap:wrap;gap:14px;padding:6px 2px 12px}
-.le-card{flex:0 1 236px;min-width:0;max-width:236px;position:relative;padding:11px 14px 10px 16px;border-radius:12px;
+.le-row{display:flex;flex-wrap:wrap;gap:14px;padding:6px 2px 12px;perspective:1150px;perspective-origin:50% 35%;transform-style:preserve-3d}
+.le-card{flex:0 1 236px;min-width:0;max-width:236px;position:relative;padding:11px 14px 10px 16px;border-radius:12px;transform-style:preserve-3d;transform:translateZ(6px);
   background:linear-gradient(180deg,rgba(127,127,127,.13),rgba(127,127,127,.07));border:1px solid rgba(127,127,127,.26);
   box-shadow:0 1px 0 rgba(255,255,255,.09) inset,0 2px 0 -1px rgba(0,0,0,.25),0 16px 24px -20px rgba(0,0,0,.85);
-  transition:transform .18s ease,box-shadow .18s ease}
+  transition:transform .18s ease,box-shadow .18s ease;will-change:transform}
 .le-card::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:2px;border-radius:2px;background:var(--le-c,#8a94a3)}
 .le-card.running::before{animation:leBreath 1.4s ease-in-out infinite}
-.le-card:hover{transform:translateY(-2px);box-shadow:0 16px 24px -16px rgba(0,0,0,.6)}
+.le-card:hover{transform:translate3d(0,-3px,12px);box-shadow:0 22px 30px -18px rgba(0,0,0,.7),0 1px 0 rgba(255,255,255,.12) inset}
 .le-card.stale{opacity:.55}
 @keyframes leBreath{0%,100%{opacity:.35}50%{opacity:1}}
 .le-name{font-size:13.5px;font-weight:500;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -501,6 +501,7 @@ button.market-entry{background:transparent}
 .le-sec{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:22px 0 10px;padding-top:16px;border-top:1px solid rgba(127,127,127,.22)}
 .le-sec h2{font-size:14px;font-weight:600;margin:0}
 /* ---- 运行记录（L1 状态记录）---- */
+.fb-panel{transform:translateZ(-10px);transform-style:preserve-3d}
 .rg-wrap{max-width:1180px;margin:0 auto;padding:20px clamp(12px,3vw,32px) 60px;
   --rg-ok:#0D9488;--rg-failed:#C93B32;--rg-uncertain:#D97706;--rg-skipped:#9CA3AF;--rg-blocked:#5B708B;--rg-track:var(--base)}
 :root[data-theme="dark"] .rg-wrap{--rg-ok:#2DD4BF;--rg-failed:#F87171;--rg-uncertain:#FBBF24;--rg-skipped:#94A3B8;--rg-blocked:#94A3B8}
