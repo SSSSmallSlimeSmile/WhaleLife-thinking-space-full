@@ -5382,11 +5382,29 @@ async function wishRefresh(btn){
   }
   setTimeout(()=>{btn.textContent=label;btn.disabled=false;},900);
 }
+let chatLinkCache={at:0,value:null};
+async function chatLinkConfig(){
+  if(chatLinkCache.value&&Date.now()-chatLinkCache.at<60000)return chatLinkCache.value;
+  let value={mode:'current',sessionId:''};
+  try{
+    const response=await fetch('/plugins/thinking-space/chat-link',{credentials:'same-origin',cache:'no-store'});
+    const data=await response.json().catch(()=>({}));
+    if(response.ok&&data&&data.ok){
+      const mode=data.mode==='session'||data.mode==='none'?data.mode:'current';
+      value={mode,sessionId:typeof data.sessionId==='string'?data.sessionId:''};
+    }
+  }catch{}
+  chatLinkCache={at:Date.now(),value};
+  return value;
+}
 async function syncRecentChat(){
   if(!wishLive||!wishPanel)return;
   try{
+    const link=await chatLinkConfig();
+    if(link.mode==='none')return;
     let session;
-    try{session=await wishRequest('/api/session/current');}
+    if(link.mode==='session'&&link.sessionId)session={id:link.sessionId};
+    else try{session=await wishRequest('/api/session/current');}
     catch(error){if(error.status===401)return;throw error;}
     if(!session||typeof session.id!=='string'||!session.id)return;
     const page=await wishRequest('/api/session?id='+encodeURIComponent(session.id)+'&limit=40');
@@ -5460,6 +5478,8 @@ async function wishAgent(text,kind,onChunk){
     session=await wishRequest('/api/session/current');
   }
   passwordInput.value='';passwordRow.hidden=true;
+  const chatLink=await chatLinkConfig();
+  if(chatLink.mode==='session'&&chatLink.sessionId)session={id:chatLink.sessionId};
   if(typeof session.id!=='string'||!session.id)throw Error('WhaleLife 没有返回当前会话。');
   void refreshRobotIdentity();
   return new Promise((resolve,reject)=>{
@@ -5488,7 +5508,10 @@ async function wishAgent(text,kind,onChunk){
     };
     probeTimer=setInterval(()=>{void probe();},IDLE_PROBE_MS);
     totalTimer=setTimeout(()=>finish(new Error('等了 30 分钟还没结束，先断开。宿主那边的任务可能还在跑，画布可以稍后重试。')),TOTAL_LIMIT_MS);
-    socket.onopen=()=>socket.send(JSON.stringify({session:session.id,expectedSession:session.id,text:wishInstruction(text,kind)}));
+    socket.onopen=()=>socket.send(JSON.stringify({session:session.id,
+      ...(chatLink.mode==='session'?{}:{expectedSession:session.id}),
+      ...(chatLink.mode==='none'?{transient:true}:{}),
+      text:wishInstruction(text,kind)}));
     socket.onmessage=event=>{
       let data;
       try{data=JSON.parse(event.data);}catch{return;}

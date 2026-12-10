@@ -55,7 +55,8 @@ type Step = { id: string; tool: string; plugin: string; params: JsonObject; next
 type Scope = { item?: unknown; index?: number };
 type Skill = { schemaVersion: 1; id: string; name: string; description: string; kind: "single" | "composite"; params: Parameter[]; steps: Step[]; danger: Danger; revision?: number; useWhen?: string; notFor?: string; outputs?: string };
 type Store = { schemaVersion: 1; skills: Skill[] };
-type Settings = { observeHands: boolean; allowRiskyChains: boolean; allowSave: boolean; allowUse: boolean; maxSteps: number; autoOrganize: boolean; spaceUrl: string; stepTimeoutSeconds: number; organizeThreshold: number; organizeWindowMinutes: number; autoSaveOrganized: boolean; learnOnRequest: boolean; triggerPhrase: string };
+type ChatLinkMode = "current" | "session" | "none";
+type Settings = { observeHands: boolean; allowRiskyChains: boolean; allowSave: boolean; allowUse: boolean; maxSteps: number; autoOrganize: boolean; spaceUrl: string; stepTimeoutSeconds: number; organizeThreshold: number; organizeWindowMinutes: number; autoSaveOrganized: boolean; learnOnRequest: boolean; triggerPhrase: string; chatLinkMode: ChatLinkMode; chatLinkSession: string };
 
 function withTimeout<T>(work: Promise<T>, seconds: number, tool: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -1174,6 +1175,49 @@ function renderSettings(settings: Settings, stats: { total: number; single: numb
     <input type="number" name="maxSteps" min="1" max="20" value="${settings.maxSteps}">
     <p class="space-muted" style="margin-top:6px">1–20。只在新保存时生效，已存的技能不因调小而被删。</p>
 
+
+    <div class="space-field">画布里的聊天接到哪个会话</div>
+    <select name="chatLinkMode" id="chat-link-mode">
+      <option value="current"${settings.chatLinkMode === "current" ? " selected" : ""}>跟随主窗口当前会话</option>
+      <option value="session"${settings.chatLinkMode === "session" ? " selected" : ""}>固定接一个会话</option>
+      <option value="none"${settings.chatLinkMode === "none" ? " selected" : ""}>不接入（不读上文、不写历史）</option>
+    </select>
+    <p class="space-muted" style="margin-top:6px">默认跟随：画布里说什么，就等于在主窗口当前那个会话里说，历史、记忆、上下文都共用。选「固定接一个会话」时下面这份列表才生效，画布会一直写进那一个会话，中途主窗口切走也不跟着变。选「不接入」这一轮不写历史、不记记忆，每次都是从零开始——没有上文，也翻不到刚才聊过什么。</p>
+    <select name="chatLinkSession" id="chat-link-session" data-saved="${escape(settings.chatLinkSession)}" style="margin-top:8px">
+      <option value="${escape(settings.chatLinkSession)}">${escape(settings.chatLinkSession || "— 先选一个会话 —")}</option>
+    </select>
+    <script>
+    (function () {
+      var mode = document.getElementById("chat-link-mode");
+      var row = document.getElementById("chat-link-session");
+      if (!mode || !row) return;
+      var saved = row.getAttribute("data-saved") || "";
+      function sync() { row.style.display = mode.value === "session" ? "" : "none"; }
+      mode.addEventListener("change", sync);
+      sync();
+      fetch("/api/session/list", { credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          var items = (d && d.items) || [];
+          var keep = null, sorted = items.slice().sort(function (a, b) {
+            return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+          });
+          row.innerHTML = "";
+          row.appendChild(new Option("— 先选一个会话 —", ""));
+          sorted.forEach(function (it) {
+            if (!it || typeof it.id !== "string") return;
+            var label = String(it.name || it.id).slice(0, 40) + " · " + it.id;
+            var opt = new Option(label, it.id, false, it.id === saved);
+            if (it.id === saved) keep = opt;
+            row.appendChild(opt);
+          });
+          if (saved && !keep) row.appendChild(new Option(saved + "（已不在列表）", saved, true, true));
+          else if (saved) row.value = saved;
+          sync();
+        })
+        .catch(function () {});
+    })();
+    </script>
     <div class="space-field">画布页面地址</div>
     <input type="text" name="spaceUrl" value="${escape(settings.spaceUrl)}">
     <p class="space-muted" style="margin-top:6px">只认 http 或 https 开头，最多 300 字。改完保存，再点上面的按钮就会去新地址。</p>
@@ -1225,6 +1269,17 @@ function summarize(skill: Skill, catalog: Map<string, ToolContract>, stat?: { ru
 export function apply(ctx: Context) {
   const tasks = createTaskTable(join(here, "data"));
   ctx.tools.registerTransient(tasks.tool);
+  // 画布里的聊天接哪个会话：给画布前端读，只回模式和一个会话 id，不含别的设置。勘 2026-12-10
+  ctx.web.page("/plugins/thinking-space/chat-link", async (_req: any, res: any) => {
+    try {
+      const settings = await readSettings();
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ ok: true, mode: settings.chatLinkMode, sessionId: settings.chatLinkSession }));
+    } catch (error) {
+      res.writeHead(503, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ ok: false, error: "暂时读不到设置。" }));
+    }
+  }, { title: "画布聊天接哪个会话", navigation: false });
   ctx.web.page("/plugins/thinking-space/tasks", tasks.handleList, { title: "统一任务表", navigation: false });
   ctx.web.api("/plugins/thinking-space/tasks", tasks.handleList);
   /** 手搓子插件的卸载收尾。子插件删不掉自己：Windows 下正在运行的目录删不动，
@@ -1661,6 +1716,8 @@ const catalogByName = async () => {
       learnOnRequest: data?.learnOnRequest !== false,
       triggerPhrase: typeof data?.triggerPhrase === "string" && data.triggerPhrase.trim().length
         ? data.triggerPhrase.trim().slice(0, 80) : defaultTriggerPhrase,
+      chatLinkMode: data?.chatLinkMode === "session" || data?.chatLinkMode === "none" ? data.chatLinkMode : "current",
+      chatLinkSession: typeof data?.chatLinkSession === "string" ? data.chatLinkSession.trim().slice(0, 80) : "",
 };
   }
   const callsFile = "calls.json";
@@ -3303,6 +3360,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         allowRiskyChains: form.get("allowRiskyChains") === "on",
         learnOnRequest: form.get("learnOnRequest") === "on",
         triggerPhrase: (() => { const v = String(form.get("triggerPhrase") ?? "").trim(); return v ? v.slice(0, 80) : defaultTriggerPhrase; })(),
+        chatLinkMode: (() => { const v = String(form.get("chatLinkMode") ?? ""); return v === "session" || v === "none" ? v : "current"; })(),
+        chatLinkSession: (() => { const v = String(form.get("chatLinkSession") ?? "").trim(); return /^[A-Za-z0-9_-]{1,80}$/.test(v) ? v : ""; })(),
       });
       res.writeHead(303, { Location: pagePath });
       res.end();
