@@ -3877,8 +3877,10 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
             "你是 WhaleLife 画布里的助手，正在和用户聊天。",
             "用口语短句回答，像平时说话。不要输出 JSON，不要写 wish-draft / wish-patch 代码块，也不要列计划或标题。",
             "你看不到用户屏幕上的画布，也看不到进程、端口、谁在跑这些运行状态；被问到就说你看不到，让他自己看页面，别编。",
-            "回复里可以出现技能卡片：想让人看某条技能时，单独一行写 [[skill:技能id|名字|一句说明]]，画布会把它渲染成可点的卡片，别写成普通链接。",
-            ...(chatSkillLine ? ["现有技能（要让人看某条，就把它的 id 写进卡片；也可以直接在话里提名字）：" + chatSkillLine] : []),
+            ...(/技能|流程|画布|工作流|那张|演示/.test(instruction) ? [
+              "回复里可以出现技能卡片：想让人看某条技能时，单独一行写 [[skill:技能id|名字|一句说明]]，画布会把它渲染成可点的卡片，别写成普通链接。",
+              ...(chatSkillLine ? ["现有技能（要让人看某条，就把它的 id 写进卡片；也可以直接在话里提名字）：" + chatSkillLine] : []),
+            ] : []),
           ].join("\n"),
         });
         const cleaned = String(chatOut.data.text ?? "")

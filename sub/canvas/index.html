@@ -5346,13 +5346,14 @@ function wishDemo(text,kind){
 }
 function wishInstruction(text,kind){
   if(kind==='chat'){
-    // 画布里的助手千差万别，别靠各家人格卡教：把技能卡片的写法和现有技能一起递过去。
-    const lines=[text,'','（画布回复支持技能卡片：想让人看某条技能时，单独一行写 [[skill:技能id|名字|一句说明]]，画布会渲染成可点的卡片，别写成普通链接。）'];
+    // 只在话里提到技能/流程/画布时，才把技能卡片的写法和现有技能递过去；闲聊一个字不加。
     if(/技能|流程|画布|工作流|那张|演示/.test(text)){
+      const lines=[text,'','（画布回复支持技能卡片：想让人看某条技能时，单独一行写 [[skill:技能id|名字|一句说明]]，画布会渲染成可点的卡片，别写成普通链接。）'];
       const list=(typeof hostSkills!=='undefined'&&Array.isArray(hostSkills)?hostSkills:[]).map(skill=>skill&&skill.id?skill.id+(skill.name?'='+skill.name:''):'').filter(Boolean);
       if(list.length)lines.push('现有技能：'+list.slice(0,20).join(';'));
+      return lines.join('\n');
     }
-    return lines.join('\n');
+    return text;
   }
   const entries=[...availableTools(),...(kind==='compound'?flows.map(flow=>functionTool(flow.id)):[])];
   // 目录用紧凑写法：只要工具 id 和输入字段名，够拼 link 就行。整份 JSON 有 1.3 万字符，发出去会撞「1–16000 字」的上限。
