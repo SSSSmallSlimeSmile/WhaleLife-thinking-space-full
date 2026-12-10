@@ -616,7 +616,7 @@ button.market-entry{background:transparent}
 <nav id="tabs" aria-label="工作台标签页"></nav>
 <main id="main"></main>
 <section id="wish-panel" class="wish-panel" aria-label="许愿一个功能" hidden>
-  <div class="wish-panel-top"><h2>许愿一个功能</h2><div class="wish-window-buttons"><button type="button" id="wish-dock" hidden>返回侧栏</button><button type="button" id="wish-sync" title="拉取主窗口的新消息（只取没见过的）">刷新</button><button type="button" id="wish-close" aria-label="关闭聊天">×</button></div></div>
+  <div class="wish-panel-top"><h2>许愿一个功能</h2><div class="wish-window-buttons"><button type="button" id="wish-dock" hidden>返回侧栏</button><button type="button" id="wish-clear" title="只清空这块聊天框，不动主窗口的会话历史">清空</button><button type="button" id="wish-sync" title="拉取主窗口的新消息（只取没见过的）">刷新</button><button type="button" id="wish-close" aria-label="关闭聊天">×</button></div></div>
   <p class="muted" id="wish-status"></p>
   <p id="wish-connection" class="muted">连接真实的__PERSONA__时，请启动本地桥接后，打开 <a href="http://127.0.0.1:9281/" target="_blank" rel="noopener">WhaleLife 连接版</a>。</p>
   <div id="wish-messages" class="wish-messages" role="log" aria-label="许愿聊天记录"></div>
@@ -5008,6 +5008,13 @@ async function refreshRobotIdentity(){
 }
 const wishMessages=(()=>{try{const r=localStorage.getItem("robot-wish-log");const v=r?JSON.parse(r):null;return Array.isArray(v)?v:[]}catch(e){return[]}})();
 function saveWishLog(){try{localStorage.setItem("robot-wish-log",JSON.stringify(wishMessages.slice(-200)))}catch(e){}}
+function clearWishLog(button){
+  wishMessages.length=0;
+  try{wishSeen.clear();}catch{}
+  try{localStorage.removeItem("robot-wish-log")}catch{}
+  drawWish();updateWishLauncher();
+  if(button){const old=button.textContent;button.textContent="已清空";setTimeout(()=>{button.textContent=old},1200);}
+}
 let wishPending=false;
 let wishDraft=null;
 let wishDockExpanded=false,wishUnread=0,wishScroll=0,wishContext=null;
@@ -5112,7 +5119,7 @@ function consumeChatRunInput(flow,view,snapshot){
 function stageWishInput(index){
   const flow=getFlow();
   const view=flow&&views[flow.id],node=chatInputNode(flow,view?.selected);
-  const text=wishMessages[index]?.text.replace(/```wish-draft[\s\S]*?```/g,'').trim();
+  const text=wishMessages[index]?.text.replace(/```\s*wish-draft[\s\S]*?(```|$)/gi,'').trim();
   if(!node||!text||view.running)return;
   view.chatRunInput={nodeId:node.id,text};
   view.status='已带入聊天消息，点击「试跑」使用。';
@@ -5385,13 +5392,13 @@ async function wishRefresh(btn){
 let chatLinkCache={at:0,value:null};
 async function chatLinkConfig(){
   if(chatLinkCache.value&&Date.now()-chatLinkCache.at<60000)return chatLinkCache.value;
-  let value={mode:'current',sessionId:''};
+  let value={mode:'current',sessionId:'',syncLimit:6};
   try{
     const response=await fetch('/plugins/thinking-space/canvas/chat-link',{credentials:'same-origin',cache:'no-store'});
     const data=await response.json().catch(()=>({}));
     if(response.ok&&data&&data.ok){
       const mode=data.mode==='session'||data.mode==='none'?data.mode:'current';
-      value={mode,sessionId:typeof data.sessionId==='string'?data.sessionId:''};
+      const lim=Number(data.syncLimit);value={mode,sessionId:typeof data.sessionId==='string'?data.sessionId:'',syncLimit:Number.isInteger(lim)&&lim>=1&&lim<=200?lim:6};
     }
   }catch{}
   chatLinkCache={at:Date.now(),value};
@@ -5407,7 +5414,7 @@ async function syncRecentChat(){
     else try{session=await wishRequest('/api/session/current');}
     catch(error){if(error.status===401)return;throw error;}
     if(!session||typeof session.id!=='string'||!session.id)return;
-    const page=await wishRequest('/api/session?id='+encodeURIComponent(session.id)+'&limit=40');
+    const page=await wishRequest('/api/session?id='+encodeURIComponent(session.id)+'&limit='+encodeURIComponent(String(link.syncLimit||6)));
     const rows=Array.isArray(page.items)?page.items:[];
     const pending=new Set();
     for(const m of wishMessages){
@@ -5611,7 +5618,13 @@ function drawWish(){saveWishLog();
   const bottom=transcript.scrollHeight-transcript.scrollTop-transcript.clientHeight<36;
   const flow=getFlow(),canStage=Boolean(chatInputNode(flow,flow&&views[flow.id]?.selected));
   transcript.innerHTML=wishMessages.map(({role,text,undo,applyPatch},index)=>{
-    const visible=text.replace(/```wish-draft[\s\S]*?(```|$)/g,'').replace(/```wish-patch[\s\S]*?(```|$)/g,'').trim();
+    const visible=(()=>{
+          let v=String(text||'').replace(/```\s*wish-draft[\s\S]*?(```|$)/gi,'').replace(/```\s*wish-patch[\s\S]*?(```|$)/gi,'').trim();
+          const bare=v.match(/^\{[\s\S]*\}$/);
+          if(bare){try{const o=JSON.parse(bare[0]);if(o&&typeof o.kind==='string')v='';}catch{}}
+          return v;
+        })();
+    
     return `<div class="wish-message" data-role="${role}"><strong>${role==='user'?'你':role==='error'?'连接状态':(window.__PERSONA||'助手')}</strong><p>${richText(visible)}</p>
       ${visible&&canStage&&role!=='error'&&(!wishPending||index<wishMessages.length-1)?`<button type="button" data-wish-input="${index}">用作试跑输入</button>`:''}
       ${undo?`<button type="button" class="wish-undo" data-wish-undo="${index}">撤回这次修改</button>`:''}
@@ -5789,8 +5802,14 @@ async function sendWish(input){
   try{
     const request=context?text+'\n\n选中的画布节点（仅接口信息）：'+JSON.stringify(context):text;
     if(wishLive){
-      // 直连失败就直接报错，不再回落会话——回落会把主对话内容同步进画布。
-      assistant.text=await wishDirect(request,kind,context);
+      const link=await chatLinkConfig();
+      if(kind==='chat'&&link.mode!=='none'){
+        // 跟随会话：这话就是往当前会话里说的，回复也由那边给，历史共用同一份。
+        assistant.text=await wishAgent(text,'chat',chunk=>{assistant.text=chunk;drawWish();});
+      }else{
+        // 不接入会话，或要产画布草稿：走 /wish 直连，另起一次模型调用。
+        assistant.text=await wishDirect(request,kind,context);
+      }
     }else assistant.text=wishDemo(text,kind);
     const canvasPatch=wishPatchFromReply(assistant.text);
     if(canvasPatch){
@@ -5857,6 +5876,8 @@ function initWish(){
 {
   const syncBtn=wishPanel.querySelector('#wish-sync');
   if(syncBtn)syncBtn.onclick=()=>wishRefresh(syncBtn);
+  const clearBtn=wishPanel.querySelector('#wish-clear');
+  if(clearBtn)clearBtn.onclick=()=>clearWishLog(clearBtn);
 }
   initWishKind();
 wishPanel.querySelector('#wish-apply').onclick=applyWishDraft;
