@@ -408,6 +408,9 @@ button.market-entry{background:transparent}
 .node-group-head .ng-run[data-state="ok"]{color:#2f9e6f}
 .node-group-head .ng-run[data-state="failed"]{color:#d9534f}
 .node-group-head .ng-run[data-state="running"]{color:var(--accent)}
+.node-group-head .ng-btn{font-size:11px;padding:0 5px;border-radius:6px;color:var(--muted);border:1px solid transparent}
+.node-group-head .ng-btn:hover{color:var(--fg);border-color:var(--line)}
+.node-group-head .ng-btn[disabled]{opacity:.45}
 .group-marquee{position:absolute;border:1px dashed var(--accent);background:rgba(127,240,209,.08);border-radius:6px;pointer-events:none;z-index:5}
 </style>
 <style>
@@ -3765,8 +3768,61 @@ function ensureGroupProgressTimer(){
   ensureGroupProgressTimer.timer=setInterval(()=>{if(!document.hidden)void refreshGroupProgress();},5000);
 }
 function groupList(flow){return Array.isArray(flow.groups)?flow.groups:[];}
+function subFlowOfGroup(flow,group){
+  const ids=new Set(Array.isArray(group.nodes)?group.nodes:[]);
+  const nodes=(flow.nodes||[]).filter(n=>ids.has(n.id));
+  const edges=(flow.edges||[]).filter(e=>Array.isArray(e)&&ids.has(e[0])&&ids.has(e[1])).map(e=>e.slice());
+  return {id:flow.id,name:group.name||'组',nodes,edges,compound:flow.compound,demo:flow.demo};
+}
+function groupPlan(flow,group){
+  const ids=new Set(Array.isArray(group.nodes)?group.nodes:[]);
+  const outside=(flow.edges||[]).filter(e=>Array.isArray(e)&&ids.has(e[1])&&!ids.has(e[0]));
+  const plan=flowToSkillSpec(subFlowOfGroup(flow,group));
+  const problems=plan.problems.slice();
+  // 外部参数：组里某格写着 \${keyword} 这种，值来自画布外面。单跑没人给，只能拦下。
+  const external=new Set();
+  for(const node of (flow.nodes||[]).filter(n=>ids.has(n.id))){
+    const text=JSON.stringify(node.params||{});
+    for(const hit of text.matchAll(/\\$\\{([A-Za-z_][^}]*)\\}/g)){
+      const root=hit[1].split('.')[0].split('[')[0];
+      if(!ids.has(root))external.add(root);
+    }
+  }
+  if(external.size)problems.push('这组有 '+external.size+' 个值要外面给（'+[...external].slice(0,4).join('、')+'），单跑缺数据。先整体跑，或者把这些值改成写死的。');
+
+  if(outside.length)problems.push('这组有 '+outside.length+' 处要吃组外的结果，单跑会缺数据。把它也圈进来，或者整体跑。');
+  if(!problems.length&&Array.isArray(plan.spec.params)&&plan.spec.params.length)problems.push('这组里有输入框，单跑得先填值。暂时先整体跑，或者把输入框挪出组。');
+  if(!problems.length){
+    plan.spec.id=('canvas-group-'+String(flow.id||'flow')+'-'+String(group.id||'g')).replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,64);
+    plan.spec.name=String(group.name||'组').slice(0,70)+' · 组跑';
+  }
+  return {ok:problems.length===0,problems,spec:plan.spec};
+}
+function showGroupProblems(title,problems){
+  showDialog(title,'<ul>'+problems.map(item=>'<li>'+safe(item)+'</li>').join('')+'</ul><p class="muted">画布本身没动。</p><div class="actions">'+closeButton+'</div>');
+}
+function runGroup(flow,view,group,button){
+  const plan=groupPlan(flow,group);
+  if(!plan.ok){showGroupProblems('这组现在还跑不了',plan.problems);return;}
+  const was=button?button.textContent:'';
+  const done=text=>{if(button){button.disabled=false;button.textContent=text||was;}};
+  if(button){button.disabled=true;button.textContent='派中…';}
+  view.status='这组派出去了，跑的结果自己会回来。';
+  fetch('/plugins/thinking-space/publish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec})})
+    .then(r=>r.json())
+    .then(pr=>{
+      if(!pr||!pr.ok)throw new Error((pr&&pr.error)||'没存进技能库。');
+      return fetch('/plugins/thinking-space/skill-rerun',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec.id,params:{},wish:'组跑 · '+String(group.name||'组').slice(0,60)})});
+    })
+    .then(r=>r.json())
+    .then(rr=>{
+      if(rr&&rr.ok){done('已派');refreshGroupProgress();setTimeout(()=>{refreshGroupProgress();done();},2500);}
+      else{done('没跑起来');if(button)button.title=(rr&&rr.error)||'';}
+    })
+    .catch(err=>{done('没跑起来');if(button)button.title=err.message;});
+}
 function groupMarkup(flow){
-  return groupList(flow).filter(g=>g&&Array.isArray(g.nodes)&&g.nodes.length).map(g=>'<section class="node-group" data-group="'+safe(g.id)+'"><div class="node-group-head"><strong>'+safe(g.name||'组')+'</strong><span class="ng-run" data-group-run="'+safe(g.id)+'"></span><span class="ng-count" data-group-count="'+safe(g.id)+'"></span><button type="button" data-action="ungroup" data-group="'+safe(g.id)+'" title="解散这组">×</button></div></section>').join('');
+  return groupList(flow).filter(g=>g&&Array.isArray(g.nodes)&&g.nodes.length).map(g=>'<section class="node-group" data-group="'+safe(g.id)+'"><div class="node-group-head"><strong>'+safe(g.name||'组')+'</strong><span class="ng-run" data-group-run="'+safe(g.id)+'"></span><span class="ng-count" data-group-count="'+safe(g.id)+'"></span><button type="button" class="ng-btn" data-action="group-lint" data-group="'+safe(g.id)+'" title="检查这组能不能单跑">检查</button><button type="button" class="ng-btn" data-action="group-run" data-group="'+safe(g.id)+'" title="只跑这一组">跑</button><button type="button" data-action="ungroup" data-group="'+safe(g.id)+'" title="解散这组">×</button></div></section>').join('');
 }
 function positionGroups(){
   const board=main.querySelector('.board');if(!board)return;
@@ -4595,6 +4651,8 @@ document.addEventListener('click',event=>{
     case 'locate-run-node':locateCanvasNode(button.dataset.flowId||flow?.id,button.dataset.nodeId);break;
     case 'redo-canvas':travelCanvasHistory(flow,true);break;
     case 'group-mode':view.groupMode=!view.groupMode;view.status=view.groupMode?'在画布空白处拖一个框，圈住要成组的节点。':'已退出框选。';renderEditor();break;
+    case 'group-lint':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;const plan=groupPlan(flow,g);if(plan.ok){view.status='这组检查过了，'+plan.spec.steps.length+' 步，可以单跑。';renderEditor();}else showGroupProblems('这组现在还跑不了',plan.problems);break;}
+    case 'group-run':{const gid=button.dataset.group;const g=groupList(flow).find(item=>item.id===gid);if(!g)break;runGroup(flow,view,g,button);break;}
     case 'ungroup':{const gid=button.dataset.group;const before=(flow.groups||[]).length;flow.groups=(flow.groups||[]).filter(g=>g.id!==gid);view.status=before!==(flow.groups||[]).length?'已解散这组。':'这组已经不在了。';rememberCanvas(flow);persist();renderEditor();break;}
     case 'clean-idle-nodes':cleanIdleNodes(flow,view);break;
     case 'node-run-result':
