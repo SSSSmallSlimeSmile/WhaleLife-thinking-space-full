@@ -4010,12 +4010,27 @@ function pushRunResult(hit){
     for(const e of evs){
       if(e.status==='failed'||e.status==='uncertain')lines.push('· 没成：'+String(e.error||e.id).slice(0,120));
     }
-    wishMessages.push({role:'assistant',text:lines.join('\n')});
+    const summary=lines.join('\n');
+    wishMessages.push({role:'assistant',text:summary});
+    announceRunResult(summary);
     if(wishMessages.length>200)wishMessages.splice(0,wishMessages.length-200);
     saveWishLog();
     drawWish();
     if(wishPanel&&wishPanel.hidden){wishUnread=(wishUnread||0)+1;updateWishLauncher();}
   }catch(e){}
+}
+// 实跑结果同时送进主会话：让人在对话里也能看见，不用回画布翻。
+// 只在非「不接入」模式下做；被限流或断线就静默，不打扰。
+let runAnnouncing=false;
+function announceRunResult(summary){
+  if(runAnnouncing||!summary)return;
+  runAnnouncing=true;
+  chatLinkConfig().then(link=>{
+    if(link.mode==='none')return null;
+    return wishAgent('画布实跑结束，下面是结果。请原样贴出来，不要改写、不要补充、不要解释：\n'+summary,'chat',()=>{}).then(reply=>{
+      if(reply&&reply.trim()){wishMessages.push({role:'assistant',text:reply.trim()});saveWishLog();drawWish();}
+    });
+  }).catch(()=>{}).then(()=>{runAnnouncing=false;});
 }
 function watchRealRun(plan,flow,view){
   const skillId=String(plan&&plan.spec&&plan.spec.id||'');
