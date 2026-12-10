@@ -4336,12 +4336,12 @@ function beginCanvasPan(event){
 }
 
 let wireDrag=null, suppressPortClick=false;
-function wirePath(board,bounds,[from,to,input]){
-  const start=board.querySelector(`[data-node="${from}"] .port.out`)?.getBoundingClientRect();
-  let end=board.querySelector(`[data-node="${to}"] .port.in${input?`[data-field="${input}"]`:""}`)?.getBoundingClientRect();
+function wireGeom(board,bounds,[from,to,input]){
+  const start=board.querySelector('[data-node="'+from+'"] .port.out')?.getBoundingClientRect();
+  let end=board.querySelector('[data-node="'+to+'"] .port.in'+(input?'[data-field="'+input+'"]':'')).getBoundingClientRect();
   if(!end){
     /* 节点还没有那个输入口（工具没登记、或这条是数据引用）时，收到节点左边缘，线照样画出来 */
-    const box=board.querySelector(`[data-node="${to}"]`)?.getBoundingClientRect();
+    const box=board.querySelector('[data-node="'+to+'"]')?.getBoundingClientRect();
     if(box)end={left:box.left,top:box.top,width:0,height:box.height};
   }
   if(!start||!end)return null;
@@ -4349,9 +4349,24 @@ function wirePath(board,bounds,[from,to,input]){
   const x=(start.left+start.width/2-bounds.left)/zoom,y=(start.top+start.height/2-bounds.top)/zoom;
   const a=(end.left+end.width/2-bounds.left)/zoom,b=(end.top+end.height/2-bounds.top)/zoom;
   const bend=Math.max(38,Math.abs(a-x)*.45);
+  return {x,y,a,b,bend};
+}
+function pathFromGeom(g){
+  if(!g)return null;
   const path=new Path2D();
-  path.moveTo(x,y);path.bezierCurveTo(x+bend,y,a-bend,b,a,b);
+  path.moveTo(g.x,g.y);path.bezierCurveTo(g.x+g.bend,g.y,g.a-g.bend,g.b,g.a,g.b);
   return path;
+}
+function bezPoint(g,t){
+  const mt=1-t;
+  const x1=g.x+g.bend,y1=g.y,x2=g.a-g.bend,y2=g.b;
+  return [
+    mt*mt*mt*g.x+3*mt*mt*t*x1+3*mt*t*t*x2+t*t*t*g.a,
+    mt*mt*mt*g.y+3*mt*mt*t*y1+3*mt*t*t*y2+t*t*t*g.b
+  ];
+}
+function wirePath(board,bounds,edge){
+  return pathFromGeom(wireGeom(board,bounds,edge));
 }
 function edgeAtPoint(flow,board,event){
   const bounds=board.getBoundingClientRect(),ctx=board.querySelector('canvas').getContext('2d');
@@ -4432,6 +4447,31 @@ function renderCanvasRunStates(view){
     }
   }
 }
+let pulseRaf=0,pulseLast=0;
+function schedulePulse(){
+  if(pulseRaf)return;
+  pulseRaf=requestAnimationFrame(function tick(now){
+    pulseRaf=0;
+    if(now-(pulseLast||0)<28){pulseRaf=requestAnimationFrame(tick);return;}
+    pulseLast=now;
+    if(!main.querySelector('.board'))return;
+    draw();
+  });
+}
+const RUN_OK_STATE=new Set(['成功','ok','done']);
+const RUN_GO_STATE=new Set(['运行中','running']);
+function nodeRunStates(view){
+  const map=new Map();
+  for(const row of (view.results||[])){if(row&&row.nodeId&&row.state)map.set(String(row.nodeId),String(row.state));}
+  const byGroup=view.lastRunByGroup;
+  if(byGroup&&typeof byGroup.forEach==='function')byGroup.forEach(trace=>{
+    if(!trace)return;
+    if(Array.isArray(trace.group&&trace.group.nodes))for(const item of trace.group.nodes){
+      if(item&&item.id&&item.status)map.set(String(item.id),String(item.status));
+    }
+  });
+  return map;
+}
 function draw(){
   const board=main.querySelector('.board');
   if(!board)return;
@@ -4445,30 +4485,53 @@ function draw(){
   ctx.setTransform(scale,0,0,scale,0,0);
   ctx.clearRect(0,0,board.clientWidth,board.clientHeight);
   const flow=getFlow(),view=views[flow.id],styles=getComputedStyle(board),wire=styles.getPropertyValue('--wire').trim();
+  const accent=styles.getPropertyValue('--accent').trim()||'#4a90e2';
   const selected=view.selectedEdge;
   const edges=selected?[...flow.edges.filter(edge=>edge!==selected),selected]:flow.edges;
-  const runEdges=new Set();
-  {const runView=views[flow.id]||{};
-   const rows=runView.results||[];
-   for(let i=0;i+1<rows.length;i++){
-     const a=rows[i],b=rows[i+1];
-     if(!a||!b)continue;
-     const aOk=a.state==='成功';
-     const bGo=Boolean(b.state)&&b.state!=='已跳过'&&b.state!=='无指令';
-     if(aOk&&bGo)runEdges.add(a.nodeId+'\u0000'+b.nodeId);
-   }}
+  const states=nodeRunStates(view);
+  const runEdges=new Set(), flowEdges=new Set();
+  for(const edge of flow.edges){
+    const from=states.get(String(edge[0])),to=states.get(String(edge[1]));
+    if(!from||!to||!RUN_OK_STATE.has(from))continue;
+    if(to==='已跳过'||to==='skipped'||to==='无指令')continue;
+    const key=edge[0]+'\u0000'+edge[1];
+    runEdges.add(key);
+    if(RUN_GO_STATE.has(to))flowEdges.add(key);
+  }
+  const geoms=new Map();
   for(const edge of edges){
     if(wireDrag?.moved&&wireDrag.old===edge)continue;
-    const path=wirePath(board,bounds,edge);
-    if(!path)continue;
+    const geom=wireGeom(board,bounds,edge);
+    if(!geom)continue;
+    geoms.set(edge,geom);
     const edgeActive=runEdges.has(edge[0]+'\u0000'+edge[1]);
-    ctx.strokeStyle=edge===selected?styles.getPropertyValue('--node-compound').trim():(edgeActive?styles.getPropertyValue('--accent').trim():wire);
+    ctx.strokeStyle=edge===selected?styles.getPropertyValue('--node-compound').trim():(edgeActive?accent:wire);
     ctx.lineWidth=edge===selected?5:(edgeActive?3.8:2.3);
     ctx.setLineDash(edge[2]==="after"?[]:[5,4]); /* 实线=先后，虚线=数据引用 */
-    ctx.stroke(path);
+    ctx.stroke(pathFromGeom(geom));
+  }
+  if(flowEdges.size){
+    const now=performance.now();
+    ctx.save();ctx.setLineDash([]);
+    for(const edge of flow.edges){
+      if(!flowEdges.has(edge[0]+'\u0000'+edge[1]))continue;
+      const geom=geoms.get(edge)||wireGeom(board,bounds,edge);
+      if(!geom)continue;
+      for(let k=0;k<3;k++){
+        const t=((now/1600)+k/3)%1;
+        const point=bezPoint(geom,t);
+        const fade=Math.sin(Math.PI*t);
+        ctx.globalAlpha=0.2+0.8*fade;
+        ctx.fillStyle=accent;
+        ctx.beginPath();ctx.arc(point[0],point[1],2.2+1.6*fade,0,Math.PI*2);ctx.fill();
+      }
+    }
+    ctx.restore();
+    ctx.globalAlpha=1;
+    schedulePulse();
   }
   if(wireDrag?.moved){
-    const start=board.querySelector(`[data-node="${wireDrag.from}"] .port.out`).getBoundingClientRect();
+    const start=board.querySelector('[data-node="'+wireDrag.from+'"] .port.out').getBoundingClientRect();
     const x=(start.left+start.width/2-bounds.left)/zoom,y=(start.top+start.height/2-bounds.top)/zoom;
     const a=(wireDrag.x-bounds.left)/zoom,b=(wireDrag.y-bounds.top)/zoom,bend=Math.max(38,Math.abs(a-x)*.45);
     ctx.strokeStyle=wire;ctx.lineWidth=2.3;
