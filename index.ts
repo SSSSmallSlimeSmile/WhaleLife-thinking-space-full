@@ -1579,7 +1579,7 @@ async function callLlm(plan: JsonObject) {
   const messages: any[] = [];
   if (typeof plan.system === "string" && plan.system.trim()) messages.push({ role: "system", content: String(plan.system) });
   messages.push({ role: "user", content: prompt });
-  const maxTokens = Number.isInteger(plan.max_tokens) ? Number(plan.max_tokens) : 800;
+  const maxTokens = Number.isInteger(plan.max_tokens) ? Number(plan.max_tokens) : 2500;
   const reply = await ctx.llm.chat({ model: pick.id, messages, max_tokens: maxTokens } as any);
   const text = String(reply?.text ?? "").trim();
   if (!text) throw new Error("模型返回空内容（finish_reason=" + (reply?.finish_reason ?? "未知") + "）。");
@@ -3785,7 +3785,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           });
         } catch { return false; }
       };
-      if (flowId) {
+      if (kind !== "chat" && flowId) {
         const signature = (flow: any): string => {
           const nodes = (flow.nodes || []).map((node: any) => [node.id, node.type, node.params || {}]).sort((a: any, b: any) => String(a[0]).localeCompare(String(b[0])));
           const edges = (flow.edges || []).map((edge: any) => [edge[0], edge[1], edge[2] ?? null]).sort((a: any, b: any) => String(a[0] + a[1] + (a[2] || "")).localeCompare(String(b[0] + b[1] + (b[2] || ""))));
@@ -3865,6 +3865,22 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         } } });
         return send(200, { ok: true, kind: "patch", flow: flowId, revision: revision + 1,
           applied: { set: set.length, add: add.length, remove: remove.length, connect: connect.length }, reply: patchOut.data.text });
+      }
+      if (kind === "chat") {
+        const chatOut = await callLlm({
+          prompt: instruction,
+          max_tokens: 1200,
+          system: [
+            "你是 WhaleLife 画布里的助手，正在和用户聊天。",
+            "用口语短句回答，像平时说话。不要输出 JSON，不要写 wish-draft / wish-patch 代码块，也不要列计划或标题。",
+            "你看不到用户屏幕上的画布，也看不到进程、端口、谁在跑这些运行状态；被问到就说你看不到，让他自己看页面，别编。",
+          ].join("\n"),
+        });
+        const cleaned = String(chatOut.data.text ?? "")
+          .replace(/```\s*wish-(draft|patch)[\s\S]*?(```|$)/gi, "")
+          .replace(/```[\s\S]*?(```|$)/g, "")
+          .trim();
+        return send(200, { reply: cleaned || "……", model: chatOut.data.model, kind });
       }
       let reply = await callLlm({ prompt: instruction, max_tokens: 2000, system: WISH_SYSTEM });
       if (kind !== "chat" && !draftOk(reply.data.text)) {
