@@ -254,6 +254,12 @@ dialog:has(.inventory-source,.node-dialog-page){max-width:min(760px,92vw)}
 }
 .editor>.panel-splitter[data-panel-width="palette"]::after{height:34px}
 .editor>.viewport{min-width:0}
+.editor:has(>.palette)>.viewport{
+  padding-left:calc(clamp(min(140px,24%),var(--palette-width,220px),44%) + 16px);
+}
+.editor>.palette>h2{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.editor>.palette .palette-close{padding:0 4px;line-height:1;font-size:16px;border:0;background:transparent;color:var(--muted);cursor:pointer;border-radius:6px}
+.editor>.palette .palette-close:hover{color:var(--accent)}
 #palette-nodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,145px),1fr));gap:8px}
 .palette #palette-nodes .card{min-width:0;margin:0}
 #palette-nodes>.muted{grid-column:1/-1}
@@ -1691,7 +1697,7 @@ function selectPalettePort(flow,view,nodeId,direction,field){
 function paletteMarkup(flow){
   const view=views[flow.id];
   const selection=view.paletteTab||'tools';
-  return `<aside class="palette" aria-label="节点栏"><h2>节点</h2>
+  return `<aside class="palette" aria-label="节点栏"><h2>节点<button class="palette-close" data-action="drawer" title="收起节点栏" aria-label="收起节点栏">×</button></h2>
     <div class="palette-tabs">
       <button data-action="palette-tab" data-node-kind="tool" data-palette="tools" aria-pressed="${selection==='tools'}">工具栏</button>
       <button data-action="palette-tab" data-node-kind="function" data-palette="functions" aria-pressed="${selection==='functions'}">独立功能</button>
@@ -4918,7 +4924,7 @@ document.addEventListener('click',event=>{
       const plugin=libraryPlugin(getTool(flow.nodes.find(item=>item.id===nodeId).type));
       library.query='';library.mode='plugin';library.filter=plugin;changeTab('library');break;
     }
-    case 'drawer':view.palette=view.palette===false;renderEditor();break;
+    case 'drawer':view.palette=view.palette!==true;if(view.palette)view.x=0;renderEditor();break;
     case 'tool-library-mode':
       library.mode=button.dataset.mode;library.filter='';renderLibrary();
       main.querySelector(`[data-mode="${library.mode}"]`)?.focus();break;
