@@ -2034,7 +2034,8 @@ let tools=savedTools ?? initialTools;
 let removedFlows=Array.isArray(saved?.removedFlows)?saved.removedFlows:[];
 let historyLimit=Number.isFinite(saved?.historyLimit)?saved.historyLimit:60;
 let flows=Array.isArray(saved?.flows)?saved.flows:sampleFlows;
-let open=Array.isArray(saved?.open)?saved.open.filter(id=>flows.some(flow=>flow.id===id)):flows.map(flow=>flow.id);
+let open=Array.isArray(saved?.open)?saved.open.filter(id=>flows.some(flow=>flow.id===id)):[];
+if(!open.length&&flows.some(flow=>flow.id===saved?.active))open=[saved.active];
 if(false){
   flows.push(...whaleFlows);
   open=[...whaleFlows.map(flow=>flow.id),...open];
@@ -3519,7 +3520,7 @@ function render(){
   tabs.innerHTML = [...libraryTabs].map(([id,label])=>`<button data-tab="${id}">${label}</button>`).join('')+open.map(id=>{
     const flow=flows.find(item=>item.id===id);
     return `<div class="tab"><button data-tab="${id}">${safe(flow.name)}</button><button data-close="${id}" aria-label="关闭 ${safe(flow.name)}">×</button></div>`;
-  }).join('')+renderDetailTabs()+'<button data-action="flows" aria-label="打开或新建工作流">＋</button>';
+  }).join('')+renderDetailTabs()+(open.length>1?'<button data-action="close-other-tabs" title="把其它画布页签全关掉">只留当前</button>':'')+'<button data-action="flows" aria-label="打开或新建工作流">＋</button>';
   tabs.querySelector(`[data-tab="${active}"]`)?.classList.add('active');
   if(active==='run-groups'){renderRunGroups();return;}
   if(active==='live-events'){renderEvents();return;}
@@ -4648,6 +4649,12 @@ document.addEventListener('click',event=>{
       break;
     case 'flows':
       showDialog('工作流','<div class="actions"><button type="button" data-action="open-workflow">打开工作流</button><button type="button" data-action="import-flow">导入工作流</button><button type="button" class="primary" data-action="new-workflow">新建工作流</button></div>');break;
+    case 'close-other-tabs':{
+      const keep=flows.some(flow=>flow.id===active)?active:(open[0]||'');
+      open=keep?[keep]:[];
+      changeTab(keep||'library');
+      break;
+    }
     case 'open-workflow':showWorkflowPicker();break;
     case 'new-workflow':openNewFlowDialog();break;
     case 'register-flow':void openRegisterFlowDialog();break;
@@ -6064,7 +6071,9 @@ async function syncFlowsFromHost(options){
     source='examples';
     console.info('画布：宿主没有画布，只留 '+flows.length+' 条示例');
   }
-  open=flows.map(flow=>flow.id);
+  open=open.filter(id=>flows.some(flow=>flow.id===id));
+  if(!open.length&&flows.length)open=[flows[0].id];
+  if(!open.includes(active)&&flows.some(flow=>flow.id===active))open.push(active);
   if(!flows.some(flow=>flow.id===active)&&!libraryTabs.has(active))active=flows[0]?flows[0].id:'library';
   try{render();}catch(e){console.warn('画布：同步后重绘失败 '+e.message);}
   const functionCount=flows.filter(flow=>!flow.compound).length;
