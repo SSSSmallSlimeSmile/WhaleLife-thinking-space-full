@@ -1660,6 +1660,7 @@ function paletteMarkup(flow){
 function bindPalette(flow,view){
   const input=main.querySelector('#palette-query');
   if(!input)return;
+  if(!input)return;
   const results=main.querySelector('#palette-nodes');
   const purpose=main.querySelector('#palette-purpose');
   const selection=view.paletteTab||'tools';
@@ -4122,7 +4123,7 @@ function renderEditor(){
   }
   const width=Math.max(880,...flow.nodes.map(node=>node.x+230));
   const height=Math.max(440,...flow.nodes.map(node=>node.y+190));
-  main.innerHTML=`<div class="toolbar flow-toolbar"><h1 title="${safe(flow.name)}">${safe(flow.name)}</h1><span class="flow-kind" data-node-kind="${flow.compound?"compound":"function"}" title="${safe(flow.note||"")}">${flow.catalogCode?safe(flow.catalogCode)+" · ":""}${flow.compound?"复合功能":"独立功能"}</span><div class="flow-actions">${view.returnTo?'<button data-action="return-canvas">返回上级画布</button>':''}${zoomControls(view)}<button data-action="undo-canvas" title="Ctrl+Z" ${view.history?.length?"":"disabled"}>撤销</button><button data-action="redo-canvas" title="Ctrl+Shift+Z" ${view.future?.length?"":"disabled"}>重做</button><button data-action="group-mode"${view.groupMode?' class="primary"':''} title="在空白处拖一个框，圈住要成组的节点">框选成组</button><button data-action="clean-idle-nodes" title="清理没有任何连线的节点">清理空闲节点</button><button data-action="delete-selection" class="delete-selection" hidden>删除</button>${flow.demo?scenarioControls(flow,view):""}<button data-action="drawer" aria-expanded="${view.palette!==false}">节点栏</button><button data-action="save-canvas">保存画布</button><button data-flow-publish="${safe(flow.id)}">发布到思维空间</button><button data-flow-run="${flow.id}">运行表单</button><button data-action="show-wish" class="wish-launch-button" aria-expanded="${view.panel==="wish"}">聊聊${wishUnread?" ("+wishUnread+")":""}</button><button data-action="run-real" title="把这张图发布成技能，真跑一遍（要 1 分钟以上）">实跑</button><button class="primary" data-action="run" ${view.running?"disabled":""}>${view.running?"模拟运行中…":"试跑"}</button></div>${chatRunPreview(flow,view)}</div><div class="editor">${view.palette===false?"":paletteMarkup(flow)+panelSplitter("palette","调整节点栏宽度")}<div class="viewport" data-flow="${flow.id}"><div class="board" data-zoom="${view.zoom||1}" style="zoom:${view.zoom||1};min-width:max(${width}px, calc(100% + 360px));min-height:max(${height}px, calc(100% + 240px))"><canvas aria-hidden="true"></canvas>${groupMarkup(flow)}${flow.nodes.map(node=>nodeMarkup(node,view)).join('')}</div><div class="status" role="status">${safe(view.status||'点击节点或连线选中 · 拖动空白处平移画布')}</div></div>${view.panel?panelSplitter("side","调整右侧栏宽度")+'<aside class="side"></aside>':''}</div>`;
+  main.innerHTML=`<div class="toolbar flow-toolbar"><h1 title="${safe(flow.name)}">${safe(flow.name)}</h1><span class="flow-kind" data-node-kind="${flow.compound?"compound":"function"}" title="${safe(flow.note||"")}">${flow.catalogCode?safe(flow.catalogCode)+" · ":""}${flow.compound?"复合功能":"独立功能"}</span><div class="flow-actions">${view.returnTo?'<button data-action="return-canvas">返回上级画布</button>':''}${zoomControls(view)}<button data-action="undo-canvas" title="Ctrl+Z" ${view.history?.length?"":"disabled"}>撤销</button><button data-action="redo-canvas" title="Ctrl+Shift+Z" ${view.future?.length?"":"disabled"}>重做</button><button data-action="group-mode"${view.groupMode?' class="primary"':''} title="在空白处拖一个框，圈住要成组的节点">框选成组</button><button data-action="clean-idle-nodes" title="清理没有任何连线的节点">清理空闲节点</button><button data-action="delete-selection" class="delete-selection" hidden>删除</button>${flow.demo?scenarioControls(flow,view):""}<button data-action="drawer" aria-expanded="${view.palette===true}">节点栏</button><button data-action="save-canvas">保存画布</button><button data-flow-publish="${safe(flow.id)}">发布到思维空间</button><button data-flow-run="${flow.id}">运行表单</button><button data-action="show-wish" class="wish-launch-button" aria-expanded="${view.panel==="wish"}">聊聊${wishUnread?" ("+wishUnread+")":""}</button><button data-action="run-real" title="把这张图发布成技能，真跑一遍（要 1 分钟以上）">实跑</button><button class="primary" data-action="run" ${view.running?"disabled":""}>${view.running?"模拟运行中…":"试跑"}</button></div>${chatRunPreview(flow,view)}</div><div class="editor">${view.palette===true?paletteMarkup(flow)+panelSplitter("palette","调整节点栏宽度"):""}<div class="viewport" data-flow="${flow.id}"><div class="board" data-zoom="${view.zoom||1}" style="zoom:${view.zoom||1};min-width:max(${width}px, calc(100% + 360px));min-height:max(${height}px, calc(100% + 240px))"><canvas aria-hidden="true"></canvas>${groupMarkup(flow)}${flow.nodes.map(node=>nodeMarkup(node,view)).join('')}</div><div class="status" role="status">${safe(view.status||'点击节点或连线选中 · 拖动空白处平移画布')}</div></div>${view.panel?panelSplitter("side","调整右侧栏宽度")+'<aside class="side"></aside>':''}</div>`;
   const viewport=main.querySelector('.viewport');
   viewport.scrollLeft=view.x||0; viewport.scrollTop=view.y||0;
   viewport.onscroll=()=>{view.x=viewport.scrollLeft;view.y=viewport.scrollTop;};
@@ -6402,9 +6403,9 @@ async function openSkillById(id){
     if(!skill)throw new Error('没找到技能 '+id);
     const b64=btoa(unescape(encodeURIComponent(JSON.stringify(skill))))
       .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-    wishDockExpanded=false;wishPanel.hidden=true;updateWishLauncher();
     if(!injectSkill(b64))throw new Error('技能结构不完整');
     render();
+    updateWishLauncher();
     drawWish();
     return true;
   }catch(err){
