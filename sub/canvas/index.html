@@ -1231,7 +1231,38 @@ function renderNodePage(modal=false){
   const form=root.querySelector('#node-parameters');
   form.oninput=()=>nodeDrafts.set(modal?'modal':active,Object.fromEntries(new FormData(form)));
   form.onsubmit=event=>{event.preventDefault();event.stopPropagation();saveNodePage(modal);};
+  avoidWishOverlap(root);
 }
+function avoidWishOverlap(root){
+  if(!wishPanel||wishPanel.hidden)return;
+  if(wishPanel.classList.contains('docked'))return;
+  if(!wishPanel.classList.contains('floating')){wishPanel.classList.add('floating');wishFloating=true;}
+  if(!ensureWishBounds())return;
+  layoutWishWindow();
+  const vw=document.documentElement.clientWidth,vh=window.innerHeight;
+  const overlap=(a,b)=>!(a.right<=b.left||a.left>=b.right||a.bottom<=b.top||a.top>=b.bottom);
+  const hits=[...root.querySelectorAll('button')].map(btn=>({btn,rect:btn.getBoundingClientRect()})).filter(item=>item.rect.width&&overlap(wishPanel.getBoundingClientRect(),item.rect));
+  if(!hits.length)return;
+  const height=wishBounds.height,width=wishBounds.width;
+  for(const hit of hits){
+    const tries=[
+      {x:wishBounds.x,y:hit.rect.bottom+14,y2:true},
+      {x:wishBounds.x,y:Math.max(8,hit.rect.top-height-14),y2:true},
+      {x:Math.max(8,hit.rect.left-width-16),y:wishBounds.y,x2:true},
+      {x:Math.min(Math.max(8,vw-width-8),hit.rect.right+16),y:wishBounds.y,x2:true}
+    ];
+    for(const option of tries){
+      const next=constrainWishBounds({x:option.x,y:option.y,width,height},vw,vh);
+      const rect={left:next.x,top:next.y,right:next.x+next.width,bottom:next.y+next.height};
+      if(!overlap(rect,hit.rect)){wishBounds=next;layoutWishWindow();return;}
+    }
+  }
+  // 四个方向都不行：至少不压在最上面那颗按钮上
+  const first=hits[0].rect;
+  wishBounds=constrainWishBounds({x:wishBounds.x,y:Math.max(8,first.top-height-14),width,height},vw,vh);
+  layoutWishWindow();
+}
+
 function saveNodePage(modal=false){
   const root=modal?dialog:main;
   const {flow,node}=detailPageData(active,modal?modalNodeRoute:detailTabs[active]);
@@ -5390,8 +5421,17 @@ function constrainWishBounds(bounds,viewportWidth,viewportHeight){
     x:Math.max(0,Math.min(bounds.x,viewportWidth-width)),
     y:Math.max(0,Math.min(bounds.y,viewportHeight-height))};
 }
+function ensureWishBounds(){
+  if(wishBounds)return true;
+  if(!wishPanel)return false;
+  const r=wishPanel.getBoundingClientRect();
+  if(!r.width||!r.height)return false;
+  wishBounds={x:r.left,y:r.top,width:r.width,height:r.height};
+  return true;
+}
 function layoutWishWindow(){
-  if(!wishFloating||!wishBounds)return;
+  if(!wishPanel||!wishPanel.classList.contains('floating'))return;
+  if(!ensureWishBounds())return;
   wishBounds=constrainWishBounds(wishBounds,document.documentElement.clientWidth,window.innerHeight);
   const {x,y,width,height}=wishBounds;
   Object.assign(wishPanel.style,{left:x+'px',top:y+'px',width:width+'px',height:height+'px'});
@@ -5402,15 +5442,17 @@ function parkWishPanel(){
     wishScroll=wishPanel.querySelector('#wish-messages').scrollTop;
     document.body.append(wishPanel);
   }
+  const floating=wishFloating||Boolean(wishBounds);
   wishPanel.classList.remove('docked');
-  wishPanel.classList.toggle('floating',wishFloating);
-  wishPanel.querySelector('#wish-dock').hidden=!wishFloating||!getFlow();
-  wishPanel.hidden=!wishDockExpanded||(!wishFloating&&Boolean(getFlow()));
-  if(wishFloating)layoutWishWindow();
+  wishPanel.classList.toggle('floating',floating);
+  wishPanel.querySelector('#wish-dock').hidden=!floating||!getFlow();
+  wishPanel.hidden=!wishDockExpanded||(!floating&&Boolean(getFlow()));
+  if(floating)layoutWishWindow();
   else for(const key of ['left','top','width','height'])wishPanel.style[key]='';
 }
 function mountWishPanel(side){
   if(!wishPanel)return;
+  wishBounds=null;
   prepareWishScroll();
   wishPanel.classList.add('docked');
   side.append(wishPanel);
@@ -5434,13 +5476,19 @@ function dockWish(){
   const flow=getFlow();
   if(!flow)return;
   wishScroll=wishPanel.querySelector('#wish-messages').scrollTop;
-  wishFloating=false;wishDockExpanded=true;wishUnread=0;
+  wishFloating=false;wishBounds=null;wishDockExpanded=true;wishUnread=0;
   (views[flow.id]??={}).panel='wish';
   renderEditor();
 }
 function bindWishWindowHandle(handle,resize){
+  const whole=handle===wishPanel;
   handle.onpointerdown=event=>{
-    if(!wishFloating||event.button!==0||(!resize&&event.target.closest('button')))return;
+    if(event.button!==0)return;
+    if(wishPanel.classList.contains('docked'))return;
+    if(!wishPanel.classList.contains('floating')){wishPanel.classList.add('floating');wishFloating=true;}
+    if(!resize&&event.target.closest('button,input,textarea,select,a'))return;
+    if(whole&&event.target.closest('.wish-resize,.wish-messages,.wish-draft,#wish-form,.wish-draft-actions'))return;
+    ensureWishBounds();
     event.preventDefault();
     const initial={...wishBounds},startX=event.clientX,startY=event.clientY;
     handle.setPointerCapture(event.pointerId);
@@ -6267,6 +6315,7 @@ wishPanel.querySelector('#wish-discard').onclick=discardWishDraft;
   wishPanel.querySelector('#wish-dock').onclick=dockWish;
   wishPanel.querySelector('#wish-attach').onclick=toggleWishContext;
   bindWishWindowHandle(wishPanel.querySelector('.wish-panel-top'),false);
+  bindWishWindowHandle(wishPanel,false);
   bindWishWindowHandle(wishPanel.querySelector('.wish-resize'),true);
   window.addEventListener('resize',layoutWishWindow);
   wishPanel.addEventListener('click',event=>{
