@@ -1169,9 +1169,10 @@ function detailPageData(id=active,route=detailTabs[id]){
   return {flow,node:flow?.nodes.find(node=>node.id===route.node)};
 }
 function renderDetailTabs(){
+  for(const id of Object.keys(detailTabs)){const {flow,node}=detailPageData(id);if(!flow||!node)delete detailTabs[id];}
   return Object.keys(detailTabs).map(id=>{
     const {flow,node}=detailPageData(id);
-    const label=node?getTool(node.type).name:'节点已移除';
+    const label=node?(getTool(node.type)?.name||node.type||'未知节点'):'节点已移除';
     return `<div class="tab"><button data-tab="${safe(id)}" title="${safe(flow?.name)}">${safe(label)} · 参数</button><button data-close="${safe(id)}" aria-label="关闭参数页">×</button></div>`;
   }).join('');
 }
@@ -2710,6 +2711,7 @@ function applyServerSnapshot(snapshot){
   if(!snapshot||!snapshot.project||!Array.isArray(snapshot.project.flows))return false;
   const beforeFingerprint=snapshotNodeIndex(flows);
   if(!applyProjectObject(snapshot))return false;
+  open=open.filter(id=>flows.some(flow=>flow.id===id));
   const changed=diffNodeIds(beforeFingerprint,flows);
   render();
   const count=highlightChangedNodes(changed);
@@ -3606,6 +3608,8 @@ setInterval(function () {
 }, 5000);
 
 function render(){
+  open = open.filter(id => flows.some(flow => flow.id === id));
+  if (active && !libraryTabs.has(active) && !detailTabs[active] && !flows.some(flow => flow.id === active) && !['live-events','skill-library','library'].includes(active)) active = open[0] || 'library';
   if (active === 'run-groups') active = 'live-events';
   parkWishPanel();
   tabs.innerHTML = [...libraryTabs].map(([id,label])=>`<button data-tab="${id}">${label}</button>`).join('')+open.map(id=>{
