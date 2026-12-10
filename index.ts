@@ -2770,6 +2770,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       // 运行中就把当前进度写进 traces（覆盖同一个 runId 文件）：
       // 组里能看见跑到哪一步，不用等整条链跑完。画布快照跑完才抓，这里沿用旧的。
       let runningIndex = completed;
+      // 正在跑的那一步：live 快照要带上它，否则画布只看到「已完成的」，
+      // 永远不会出现 running 状态，连线也就不可能亮脉冲。
+      let inFlightStep: Step | null = null;
       const parallel = layers && { order: skill.steps.map(step => step.id), running: new Set<string>() };
       const checkpoint = {
         given: givenIds, totalSteps: skill.steps.length, revision: startRevision,
@@ -2783,7 +2786,17 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           // 头一次跑这条技能时 prior 里没有图：现抓一张，否则运行中看不见「正在跑」标在哪。
           const canvas = prior?.canvas ? JSON.parse(JSON.stringify(prior.canvas)) : (captureCanvas(skill.id) || null);
           if (canvas) paintCanvasStatuses(canvas, steps, parallel ? null : runningIndex, parallel);
-          const snap: RunResult = { status: lastStatus, runId, skill: skill.id, steps: [...steps],
+          const inFlight: StepResult[] = [];
+          if (parallel) {
+            for (const runningId of parallel.running) {
+              if (steps.some(item => item.id === runningId)) continue;
+              const meta = skill.steps.find(item => item.id === runningId);
+              if (meta) inFlight.push({ id: meta.id, tool: meta.tool, plugin: meta.plugin, status: "running" as RunStatus, elapsedMs: 0, input: null, output: null });
+            }
+          } else if (inFlightStep && !steps.some(item => item.id === inFlightStep!.id)) {
+            inFlight.push({ id: inFlightStep.id, tool: inFlightStep.tool, plugin: inFlightStep.plugin, status: "running" as RunStatus, elapsedMs: 0, input: null, output: null });
+          }
+          const snap: RunResult = { status: lastStatus, runId, skill: skill.id, steps: [...steps, ...inFlight],
             ...checkpoint, ...snapshotFeed(previous),
             ...(wish ? { wish } : {}), live: true, ...(canvas ? { canvas } : {}) };
           traces.delete(runId);
@@ -2806,6 +2819,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           } as any), stepTimeout, session.signal);
       } else
       for (const step of pendingSteps) {
+        inFlightStep = step;
         liveSnapshot();
         runningIndex += 1;
         if (session.signal?.aborted) { lastStatus = "uncertain"; break; }
