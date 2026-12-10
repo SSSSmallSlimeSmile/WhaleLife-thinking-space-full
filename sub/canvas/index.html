@@ -5841,7 +5841,8 @@ function applyPendingWishPatch(index){
 function initWish(){
   if(!wishHeader||!wishPanel)return;
   const status=wishPanel.querySelector('#wish-status');
-  status.textContent=wishLive?'连接本机 WhaleLife · 使用当前会话':'当前为网页模拟';
+  if(!wishLive){status.textContent='当前为网页模拟';}
+  else{status.textContent='连接本机 WhaleLife · 使用当前会话';void chatLinkConfig().then(link=>{if(link.mode==='session')status.textContent='连接本机 WhaleLife · 固定会话 '+(link.sessionId?String(link.sessionId).slice(-12):'（未选）');else if(link.mode==='none')status.textContent='连接本机 WhaleLife · 不接入（不写历史）';});}
   // 不再自动同步主会话：画布只收许愿面板自己的内容，避免主对话混进来。
   startWishSync();
   wishPanel.querySelector('#wish-connection').hidden=wishLive;
