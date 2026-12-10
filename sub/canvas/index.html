@@ -408,6 +408,7 @@ button.market-entry{background:transparent}
 .node-group-head .ng-run{font-size:11px;color:var(--muted);padding:0 4px;white-space:nowrap}
 .node-group-head .ng-run[data-state="ok"]{color:#2f9e6f}
 .node-group-head .ng-run[data-state="failed"]{color:#d9534f}
+.node-group-head .ng-run[data-state="uncertain"]{color:#D97706}
 .node-group-head .ng-run[data-state="running"]{color:var(--accent)}
 .node-group-head .ng-btn{font-size:11px;padding:0 5px;border-radius:6px;color:var(--muted);border:1px solid transparent}
 .node-group-head .ng-btn:hover{color:var(--fg);border-color:var(--line)}
@@ -3719,14 +3720,14 @@ function computeGroupRunStats(flow){
     const traceNodes=Array.isArray(trace?.canvas?.nodes)?trace.canvas.nodes:null;
     const traceState=new Map();
     if(Array.isArray(trace?.group?.nodes))for(const item of trace.group.nodes){if(item&&item.id)traceState.set(String(item.id),String(item.status||''));}
-    let total=0,ok=0,failed=0,running=0,skipped=0;
+    let total=0,ok=0,failed=0,running=0,skipped=0,uncertain=0;
     for(const id of g.nodes){
       const state=results.get(id);
       if(!state){
         const st=traceState.get(String(id))||'';
         if(st&&st!=='pending'){
           total++;
-          if(st==='ok')ok++;else if(st==='running')running++;else if(st==='skipped')skipped++;else failed++;
+          if(st==='ok')ok++;else if(st==='running')running++;else if(st==='skipped')skipped++;else if(st==='uncertain')uncertain++;else failed++;
           continue;
         }
       }
@@ -3735,6 +3736,7 @@ function computeGroupRunStats(flow){
         if(state==='成功')ok++;
         else if(state==='运行中')running++;
         else if(state==='已跳过')skipped++;
+        else if(state==='结果不明')uncertain++;
         else failed++;
         continue;
       }
@@ -3747,15 +3749,16 @@ function computeGroupRunStats(flow){
       if(!best||bd>60*60)continue;
       total++;
       const st=best.status;
-      if(st==='ok')ok++;else if(st==='running')running++;else if(st==='skipped')skipped++;else if(st)failed++;
+      if(st==='ok')ok++;else if(st==='running')running++;else if(st==='skipped')skipped++;else if(st==='uncertain')uncertain++;else if(st)failed++;
     }
     if(!total)continue;
     let state='idle',label=ok+'/'+total;
     if(failed){state='failed';label=ok+'/'+total+' · '+failed+' 失败';}
     else if(running){state='running';label=ok+'/'+total+' · 跑着';}
+    else if(uncertain){state='uncertain';label=ok+'/'+total+' · '+uncertain+' 未知';}
     else if(ok===total)state='ok';
     else if(skipped)state='idle';
-    stats[g.id]={label,state,tip:'组内 '+total+' 格里完成 '+ok+'，失败 '+failed+'，运行中 '+running};
+    stats[g.id]={label,state,tip:'组内 '+total+' 格里完成 '+ok+'，失败 '+failed+'，结果未知 '+uncertain+'，运行中 '+running};
   }
   return stats;
 }
