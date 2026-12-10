@@ -6404,6 +6404,7 @@ async function openSkillById(id){
       .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
     wishDockExpanded=false;wishPanel.hidden=true;updateWishLauncher();
     if(!injectSkill(b64))throw new Error('技能结构不完整');
+    render();
     drawWish();
     return true;
   }catch(err){
