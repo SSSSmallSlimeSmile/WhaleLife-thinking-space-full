@@ -407,7 +407,7 @@ type CanvasSnap = {
   nodes: { id: string; name: string; plugin: string; category?: string; x?: number; y?: number; status?: string }[];
   edges: { from: string; to: string; label?: string }[];
 };
-type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string; canvas?: CanvasSnap; group?: { flowId: string; groupId: string }; live?: boolean; given?: JsonObject; feed?: JsonObject; resumedFrom?: string; parallel?: boolean; layers?: unknown; totalSteps?: number; revision?: number };
+type RunResult = { status: RunStatus; runId: string; skill: string; steps: StepResult[]; error?: string; trimmed?: TrimNote; trimSuggestion?: TrimNote; relevance?: RelevanceNote; wish?: string; canvas?: CanvasSnap; group?: { flowId: string; groupId: string; nodes?: { id: string; status: string }[] }; live?: boolean; given?: JsonObject; feed?: JsonObject; resumedFrom?: string; parallel?: boolean; layers?: unknown; totalSteps?: number; revision?: number };
 
 function snapshotFeed(previous: Map<string, unknown>): { feed?: JsonObject } {
   try {
@@ -3964,6 +3964,11 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const wish = String(pick("wish") ?? "").trim().slice(0, 200);
       const originFlow = String(pick("originFlow") ?? "").trim();
       const originGroup = String(pick("originGroup") ?? "").trim();
+      const originNodes = (() => {
+        const raw = pick("nodes");
+        const arr = Array.isArray(raw) ? raw : [];
+        return arr.map((item: any) => String(item?.id ?? item ?? "").trim()).filter(Boolean);
+      })();
       let given = pick("params");
       if (typeof given === "string") { try { given = JSON.parse(given); } catch { given = null; } }
       const params = record(given) ? given : {};
@@ -3982,7 +3987,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       if (runId && originFlow && originGroup) {
         const hit = traces.get(runId);
         if (hit) {
-          hit.group = { flowId: originFlow, groupId: originGroup };
+          const ran = Array.isArray((result as any)?.steps) ? (result as any).steps : [];
+          const nodes = originNodes.map((id, i) => ({ id, status: String((ran[i] as any)?.status ?? "pending") }));
+          hit.group = { flowId: originFlow, groupId: originGroup, ...(nodes.length ? { nodes } : {}) };
           persistTrace(runId, hit);
         }
       }

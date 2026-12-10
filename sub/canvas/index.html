@@ -3716,9 +3716,19 @@ function computeGroupRunStats(flow){
     if(!g||!Array.isArray(g.nodes)||!g.nodes.length)continue;
     const trace=view.lastRunByGroup?.get(g.id);
     const traceNodes=Array.isArray(trace?.canvas?.nodes)?trace.canvas.nodes:null;
+    const traceState=new Map();
+    if(Array.isArray(trace?.group?.nodes))for(const item of trace.group.nodes){if(item&&item.id)traceState.set(String(item.id),String(item.status||''));}
     let total=0,ok=0,failed=0,running=0,skipped=0;
     for(const id of g.nodes){
       const state=results.get(id);
+      if(!state){
+        const st=traceState.get(String(id))||'';
+        if(st&&st!=='pending'){
+          total++;
+          if(st==='ok')ok++;else if(st==='running')running++;else if(st==='skipped')skipped++;else failed++;
+          continue;
+        }
+      }
       if(state){
         total++;
         if(state==='成功')ok++;
@@ -3814,12 +3824,14 @@ function runGroup(flow,view,group,button){
   const done=text=>{if(button){button.disabled=false;button.textContent=text||was;}};
   if(button){button.disabled=true;button.textContent='派中…';}
   view.status='这组派出去了，跑的结果自己会回来。';
+  const memberIds=new Set(Array.isArray(group.nodes)?group.nodes:[]);
+  const orderedNodes=(flow.nodes||[]).filter(nd=>memberIds.has(nd.id)).map(nd=>nd.id);
   fetch('/plugins/thinking-space/publish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec})})
     .then(r=>r.json())
     .then(pr=>{
       if(!pr||!pr.ok)throw new Error((pr&&pr.error)||'没存进技能库。');
       return fetch('/plugins/thinking-space/skill-rerun',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({skill:plan.spec.id,params:{},wish:'组跑 · '+String(group.name||'组').slice(0,60),
-        originFlow:String(flow.id||''),originGroup:String(group.id||'')})});
+        originFlow:String(flow.id||''),originGroup:String(group.id||''),nodes:orderedNodes})});
     })
     .then(r=>r.json())
     .then(rr=>{
