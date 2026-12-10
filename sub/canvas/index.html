@@ -3204,16 +3204,25 @@ function leCard(it,runIdx){
 function lePaint(){
   const row=main.querySelector('[data-le-row]');if(!row)return;
   const items=leState.items||[];
-  const sig=leState.form+'|'+items.map(i=>i.id+':'+i.executor).join('|');
+  const sig=leState.form+'|'+(leState.error?'E:'+leState.error:'')+'|'+items.map(i=>i.id+':'+i.executor).join('|');
   if(row.dataset.sig!==sig){
     row.dataset.sig=sig;let runIdx=0;
-    row.innerHTML=items.length?items.map(it=>leCard(it,it.stale?0:runIdx++)).join(''):(leState.form==='panel'?'<div class="le-empty">现在没有在跑的事。切回看板能看到历史记录和每组的流程。</div>':'<div class="le-empty">现在没有在跑的事。</div>');
+    row.innerHTML=leState.error?'<div class="le-empty">读不到实时状态：'+safe(leState.error)+'</div>':items.length?items.map(it=>leCard(it,it.stale?0:runIdx++)).join(''):(leState.form==='panel'?'<div class="le-empty">现在没有在跑的事。切回看板能看到历史记录和每组的流程。</div>':'<div class="le-empty">现在没有在跑的事。</div>');
   }
   leTick();
 }
 function leLoad(){
   fetch('/plugins/thinking-space/live',{credentials:'same-origin'})
-    .then(r=>r.json())
+    .then(async r=>{
+      let d=null;
+      try{d=await r.json();}catch(_){d=null;}
+      if(!r.ok||!d||d.ok===false){
+        const why=(d&&d.error)||('接口返回 '+r.status);
+        // 服务端已经说过「请先登录」时不再叠一句，免得读成「请先登录。（没登录）」
+        throw new Error(why+(r.status===401&&!/登录/.test(why)?'（没登录）':''));
+      }
+      return d;
+    })
     .then(d=>{
       leState.items=Array.isArray(d.items)?d.items:[];
       leState.counts=d.counts||{};
@@ -3224,8 +3233,9 @@ function leLoad(){
     })
     .catch(e=>{
       leState.error=e.message||String(e);
-      const row=main.querySelector('[data-le-row]');
-      if(row){row.dataset.sig='';row.innerHTML='<div class="le-empty">读不到实时状态：'+safe(leState.error)+'</div>';}
+      leState.items=[];
+      leState.counts={};
+      lePaint();
     });
 }
 function renderEvents(){
