@@ -1193,13 +1193,6 @@ function renderSettings(settings: Settings, stats: { total: number; single: numb
     <label class="space-check" style="margin-top:18px"><input type="checkbox" name="allowRiskyChains"${settings.allowRiskyChains ? " checked" : ""}><span>允许整理含确认步骤的链</span></label>
     <p class="space-muted">默认关。开着时，包含写入、执行、发送或发声这类需要确认的工具链也会被整理成技能存下来——但运行到那一步仍然会停下来征求同意，不会自己动手。关着时这类链只在报告里列出来，不进技能库。</p>
 
-    <p style="margin-top:18px"><label>画布 / 网页按钮实跑时，每步用哪一档权限
-      <select name="runPermission">
-        <option value="ask"${settings.runPermission === "ask" ? " selected" : ""}>ask（缺省）</option>
-        <option value="full"${settings.runPermission === "full" ? " selected" : ""}>full（信任画布按钮）</option>
-      </select></label></p>
-    <p class="space-muted">宿主传给插件的会话里不带权限档位，所以这一档只能由你在这里给。选 ask 时，M0 没有审批流，实跑会在第一个需要确认的工具处失败并报「需要审批」；选 full 表示你认可「在画布上亲手点实跑」等同于本会话同意，插件照这一档放行，不额外抬。改完不用重启，下一次实跑就生效。</p>
-
     <label class="space-check" style="margin-top:18px"><input type="checkbox" name="observeHands"${settings.observeHands ? " checked" : ""}><span>观测文件类工具的返回值形状</span></label>
     <p class="space-muted">默认关。开着时 hands_list / hands_read / hands_write / hands_run 的调用也会被记录——只记键名和类型（如 <code>{ok:b,result:s}</code>），不记路径、不记正文。用来给「自动分配端口」攒数据。</p>
 
@@ -2301,9 +2294,14 @@ const catalogByName = async () => {
   return [...out];
 }
 
-/** 画布/网页按钮触发的实跑用哪一档：取设置里用户显式配的那一档，插件不自己抬。
- *  默认 ask（M0 无审批流，会失败并提示去设置里授权）；配成 full 才放行——授权来自用户配置，不是插件替用户点。 */
+/** 画布/网页按钮触发的实跑用哪一档：取用户在「思维画布」子插件设置页显式给的那一档，插件不自己抬。
+ *  默认 ask（M0 无审批流，会失败并提示去设置里授权）；配成 full 才放行——授权来自用户配置，不是插件替用户点。
+ *  子插件配置文件读不到时，退回本插件设置里那份旧值（0.6.5 之前那一栏就存在这里）。 */
 const userRunPermission = async (): Promise<PermissionName> => {
+  try {
+    const saved = JSON.parse(readFileSync(join(here, "sub", "canvas", "data", "config.json"), "utf8"));
+    return saved?.runPermission === "full" ? "full" : "ask";
+  } catch { /* 读不到就看下面 */ }
   const current: any = await readSettings().catch(() => null);
   return current?.runPermission === "full" ? "full" : "ask";
 };
