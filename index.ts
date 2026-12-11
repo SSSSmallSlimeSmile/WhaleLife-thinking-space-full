@@ -58,6 +58,19 @@ export const sessionPermission = (session: unknown): PermissionName | undefined 
   return value === "off" || value === "ask" || value === "full" ? value : undefined;
 };
 
+/** 执行者 → 它真正去调的那个工具名。用来把宿主的拒绝说成人话。 */
+const executorTool = (executor: string) =>
+  executor === "codex" ? "codex_run"
+    : executor === "marvis" ? "marvis_run"
+      : executor === "antigravity" ? "antigravity_run" : executor;
+
+/** 宿主判 ask/off 时是直接抛错（"需要审批；M0 暂不支持审批，请修改权限后重启"）。
+ *  原文照报会让人以为工具坏了。这里补一句：是权限不够，插件不会替你抬档。 */
+export const explainPermissionDenial = (message: string, tool: string, permission?: string) =>
+  /需要审批|工具已关闭|M0 暂不支持审批/.test(message)
+    ? message + "（这是宿主拒绝了 " + tool + "：当前会话的权限档位是 " + (permission ?? "没给") + "。插件不替你抬档，到宿主里给足权限，或换一个允许的会话再来。）"
+    : message;
+
 type Danger = typeof dangers[number];
 type JsonObject = Record<string, unknown>;
 type Parameter = { name: string; type: typeof types[number]; required: boolean; aliases?: string[]; label?: string };
@@ -2456,7 +2469,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         return out(true, clipped, null, [{ kind: "text", text: clipped }]);
       } catch (error) {
         // 同上：一律包成结构化回执，绝不往外抛。
-        return out(false, "", error instanceof Error ? error.message : String(error));
+        const message = error instanceof Error ? error.message : String(error);
+        return out(false, "", explainPermissionDenial(message, executorTool(executor), forward));
       } finally {
         if (taskId) {
           try {

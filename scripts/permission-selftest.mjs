@@ -44,12 +44,26 @@ const store = {
     ],
     danger: "ask",
     revision: 1,
+  }, {
+    // 第二步：完全不写 dependsOn，走的是那条传统的串行 for 循环。
+    id: "perm-probe-serial",
+    name: "权限探针（串行）",
+    kind: "composite",
+    description: "",
+    params: [],
+    steps: [
+      { id: "n1", tool: "probe_tool", plugin: "test", params: {}, next: "n2" },
+      { id: "n2", tool: "probe_tool", plugin: "test", params: {}, next: null },
+    ],
+    danger: "ask",
+    revision: 1,
   }],
 };
 const catalog = [
   { name: "probe_tool", description: "无副作用假工具", plugin: "test", danger: "ask", displayName: "", inputSchema: null, outputSchema: null },
 ];
 const calls = [];
+const deny = { value: false };
 const tools = new Map();
 const ctx = {
   config: {
@@ -64,6 +78,7 @@ const ctx = {
     catalog: async () => catalog,
     call: async (name, args, session) => {
       calls.push({ name, args, permission: session?.permission, hasKey: !!session && Object.hasOwn(session, "permission") });
+      if (deny.value) throw new Error("需要审批；M0 暂不支持审批，请修改权限后重启");
       return { ok: true, result: { ok: true, value: "探针结果" } };
     },
   },
@@ -79,9 +94,9 @@ apply(ctx);
 const run = tools.get("space_run");
 assert.ok(run, "space_run 应该已注册");
 
-const runOnce = async (session, extra = {}) => {
+const runOnce = async (session, extra = {}, id = "perm-probe") => {
   calls.length = 0;
-  const out = await run.run({ id: "perm-probe", confirmSideEffects: true, ...extra }, session);
+  const out = await run.run({ id, confirmSideEffects: true, ...extra }, session);
   return { out, calls: [...calls] };
 };
 
@@ -128,6 +143,31 @@ const runOnce = async (session, extra = {}) => {
   assert.equal(calls.length, 1, "应该派出去一次");
   assert.equal(calls[0].permission, "ask", "事件节点转发的是宿主档位");
   console.log("PASS event_dispatch 下游拿到的是宿主档位，不是 full");
+}
+
+/* 串行路径（不写 dependsOn）：同样只继承，不抬档 */
+{
+  const { out, calls } = await runOnce({ id: "web_probe", permission: "ask" }, {}, "perm-probe-serial");
+  assert.equal(out.status, "ok");
+  assert.equal(calls.length, 2, "串行两步都该被调用");
+  assert.ok(calls.every(call => call.permission === "ask"), "串行路径也是继承会话档位");
+  console.log("PASS 串行路径（无 dependsOn）同样不抬档");
+}
+
+/* 宿主拒绝时，错误里要说明是权限，不能让人以为工具坏了 */
+{
+  deny.value = true;
+  const dispatch = tools.get("event_dispatch");
+  try {
+    calls.length = 0;
+    const out = await dispatch.run({ executor: "marvis", task: "只回一个字", timeout: 3 }, { id: "web_probe", permission: "ask" });
+    assert.equal(out.ok, false);
+    assert.match(out.error, /权限档位是 ask/, "要指出当前档位");
+    assert.match(out.error, /插件不替你抬档/, "要说明插件没提权");
+    console.log("PASS 宿主拒绝时点明是权限，不是工具坏了");
+  } finally {
+    deny.value = false;
+  }
 }
 
 /* 清掉这次跑留下的落盘记录 */
