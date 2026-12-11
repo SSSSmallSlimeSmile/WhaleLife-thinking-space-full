@@ -6,6 +6,7 @@ import type { Context } from "whalelife";
 import { dirname, join, resolve } from "node:path";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createTaskTable } from "./tasks.ts";
 import { buildLive } from "./live.ts";
 
@@ -81,7 +82,7 @@ type Scope = { item?: unknown; index?: number };
 type Skill = { schemaVersion: 1; id: string; name: string; description: string; kind: "single" | "composite"; params: Parameter[]; steps: Step[]; danger: Danger; revision?: number; useWhen?: string; notFor?: string; outputs?: string };
 type Store = { schemaVersion: 1; skills: Skill[] };
 type ChatLinkMode = "current" | "session" | "none";
-type Settings = { observeHands: boolean; allowRiskyChains: boolean; allowSave: boolean; allowUse: boolean; maxSteps: number; autoOrganize: boolean; spaceUrl: string; stepTimeoutSeconds: number; organizeThreshold: number; organizeWindowMinutes: number; autoSaveOrganized: boolean; learnOnRequest: boolean; triggerPhrase: string; chatLinkMode: ChatLinkMode; chatLinkSession: string; runPermission: "ask" | "full" };
+type Settings = { observeHands: boolean; allowRiskyChains: boolean; allowSave: boolean; allowUse: boolean; maxSteps: number; autoOrganize: boolean; spaceUrl: string; stepTimeoutSeconds: number; organizeThreshold: number; organizeWindowMinutes: number; autoSaveOrganized: boolean; learnOnRequest: boolean; triggerPhrase: string; chatLinkMode: ChatLinkMode; chatLinkSession: string; runPermission?: "ask" | "full" };
 
 function withTimeout<T>(work: Promise<T>, seconds: number, tool: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -1703,7 +1704,8 @@ const catalogByName = async () => {
         ? data.triggerPhrase.trim().slice(0, 80) : defaultTriggerPhrase,
       chatLinkMode: data?.chatLinkMode === "session" || data?.chatLinkMode === "none" ? data.chatLinkMode : "current",
       chatLinkSession: typeof data?.chatLinkSession === "string" ? data.chatLinkSession.trim().slice(0, 80) : "",
-      runPermission: data?.runPermission === "full" ? "full" : "ask",
+      // 缺字段就保持「没给」，别归一成 ask——归一之后回退旧值那条路就断了。
+      runPermission: data?.runPermission === "full" ? "full" : data?.runPermission === "ask" ? "ask" : undefined,
 };
   }
   const callsFile = "calls.json";
@@ -2311,6 +2313,8 @@ const userRunPermission = async (): Promise<PermissionName> => {
 /** 宿主传给插件的 session 不带 permission（实测：event_dispatch 被判 ask、bili_search 只因是 safe 才过）。
  *  所以由 HTTP 入口在调 space_run 之前把这一档放进槽里，space_run 取一次就清空，再往下发给各步。 */
 let pendingRunPermission: PermissionName | null = null;
+/** 共享槽在并发请求里会被后一个覆盖，所以入口把各自的档位放进 AsyncLocalStorage，space_run 优先取这一份。 */
+const runPermStore = new AsyncLocalStorage<PermissionName>();
 /** 正在跑的这一轮用哪一档。session.permission 到不了下游（实测 event_dispatch 被判 ask），
  *  所以同进程内记一份，事件节点派活时用它。 */
 let activeRunPermission: PermissionName | null = null;
@@ -2834,7 +2838,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       // confirmSideEffects 只表示「这条链含副作用，我知道，让它跑」，不是提权凭据。
       // 之前这里在它为 true 时给下游传 permission:"full"，等于插件替用户放行——
       // 那正是 #59 里作者点出的那条。现在只沿用会话自己的档位，档位不够由宿主自己判。
-      const callerPermission = (pendingRunPermission ?? sessionPermission(session)) as PermissionName | undefined;
+      const callerPermission = (runPermStore.getStore() ?? pendingRunPermission ?? sessionPermission(session)) as PermissionName | undefined;
       pendingRunPermission = null;
       activeRunPermission = callerPermission ?? null;
       const stepTimeout = (await readSettings()).stepTimeoutSeconds;
@@ -3366,9 +3370,9 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       for (const [key, value] of form) if (key.startsWith("p:")) given[key.slice(2)] = value;
       const runPerm = await userRunPermission();
       pendingRunPermission = runPerm;
-      const raw: any = await ctx.tools.call("space_run", {
+      const raw: any = await runPermStore.run(runPerm, () => ctx.tools.call("space_run", {
         id, params: given, confirmSideEffects: form.get("confirmSideEffects") === "on",
-      }, { permission: runPerm, origin: { plugin: "thinking-space", action: "web_run" } } as any);
+      }, { permission: runPerm, origin: { plugin: "thinking-space", action: "web_run" } } as any));
       const result = raw && record(raw) && Object.hasOwn(raw, "result") ? raw.result : raw;
       const runId = result && record(result) && typeof (result as any).runId === "string" ? (result as any).runId : "";
       // 宿主拒掉时返回的是 { ok:false, result:"原因" }，不抛错。别把它吞成「没有拿到回执」。
@@ -3421,7 +3425,8 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         autoSaveOrganized: form.get("autoSaveOrganized") === "on",
         observeHands: form.get("observeHands") === "on",
         allowRiskyChains: form.get("allowRiskyChains") === "on",
-        runPermission: prevSettings?.runPermission === "full" ? "full" : "ask",
+        // 这一栏已经从设置页删掉，只剩子插件那份说了算；这里只负责别把旧值弄丢、也别凭空写个 ask。
+        ...(prevSettings?.runPermission === "full" || prevSettings?.runPermission === "ask" ? { runPermission: prevSettings.runPermission } : {}),
         learnOnRequest: form.get("learnOnRequest") === "on",
         triggerPhrase: (() => { const v = String(form.get("triggerPhrase") ?? "").trim(); return v ? v.slice(0, 80) : defaultTriggerPhrase; })(),
         chatLinkMode: (() => { const v = String(form.get("chatLinkMode") ?? ""); return v === "session" || v === "none" ? v : "current"; })(),
@@ -4124,13 +4129,13 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       if (!store.skills.some(item => item.id === skillId)) return sendJson(404, { ok: false, error: "技能库里没有 " + skillId });
       const runPerm = await userRunPermission();
       pendingRunPermission = runPerm;
-      const raw: any = await ctx.tools.call("space_run", {
+      const raw: any = await runPermStore.run(runPerm, () => ctx.tools.call("space_run", {
         id: skillId,
         params,
         ...(wish ? { wish } : {}),
         confirmSideEffects: true,
         via: "self",
-      } as any, { permission: runPerm, origin: { plugin: "thinking-space", action: "canvas_rerun" } } as any);
+      } as any, { permission: runPerm, origin: { plugin: "thinking-space", action: "canvas_rerun" } } as any));
       const result = raw && record(raw) && Object.hasOwn(raw, "result") ? (raw as any).result : raw;
       const runId = result && record(result) && typeof result.runId === "string" ? result.runId : "";
       // 同 /run：被宿主播下时把原文带出去，不回一个空 runId 装成功。
@@ -4173,14 +4178,14 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
       const wish = typeof trace.wish === "string" ? trace.wish : "";
       const runPerm = await userRunPermission();
       pendingRunPermission = runPerm;
-      const raw: any = await ctx.tools.call("space_run", {
+      const raw: any = await runPermStore.run(runPerm, () => ctx.tools.call("space_run", {
         id: trace.skill,
         params,
         resumeFrom: runId,
         confirmSideEffects: true,
         via: "self",
         ...(wish ? { wish } : {}),
-      } as any, { permission: runPerm, origin: { plugin: "thinking-space", action: "canvas_resume" } } as any);
+      } as any, { permission: runPerm, origin: { plugin: "thinking-space", action: "canvas_resume" } } as any));
       // 宿主拒掉续跑（比如设置里关了技能运行工具）时回 { ok:false, result:"原因" }，不抛错。
       // 这里必须原样报失败：否则前端看到 ok + 空 runId，会当成「续跑成功但什么都没跑」。
       const refused = callRefusal(raw);

@@ -59,7 +59,8 @@ const DEFAULTS = {
   /** 画布聊天框从主会话同步多少条最近消息。默认 6。 */
   chatSyncLimit: 6,
   /** 画布/网页按钮触发的实跑用哪一档权限：宿主不传档位，只能由用户在这里给。 */
-  runPermission: "ask" as "ask" | "full",
+  /** undefined = 用户还没在这里给过；不归一成 ask，否则补 token 写盘时会把旧 full 冲掉。 */
+  runPermission: undefined as "ask" | "full" | undefined,
 };
 type Config = typeof DEFAULTS;
 
@@ -145,7 +146,7 @@ export async function apply(ctx: Context) {
         chatLinkMode: saved?.chatLinkMode === "session" || saved?.chatLinkMode === "none" ? saved.chatLinkMode : "current",
         chatLinkSession: typeof saved?.chatLinkSession === "string" && /^[A-Za-z0-9_-]{0,80}$/.test(saved.chatLinkSession) ? saved.chatLinkSession : "",
     chatSyncLimit: Number.isInteger(saved?.chatSyncLimit) && (saved!.chatSyncLimit as number) >= 1 && (saved!.chatSyncLimit as number) <= 200 ? (saved!.chatSyncLimit as number) : 6,
-    runPermission: saved?.runPermission === "full" ? "full" : "ask",
+    runPermission: saved?.runPermission === "full" ? "full" : saved?.runPermission === "ask" ? "ask" : undefined,
       };
     } catch { /* 读不到就用默认 */ }
     // 归属标识要跨重载存活：重载后 canvasHostPid 没了，但进程还是这个实例拉起来的。
@@ -400,6 +401,7 @@ export async function apply(ctx: Context) {
 
     <div class="field">画布按钮实跑时用哪一档权限</div>
     <select name="runPermission" id="run-permission">
+      <option value=""${cfg.runPermission ? "" : " selected"}>未设置（沿用升级前那份旧值）</option>
       <option value="ask"${cfg.runPermission === "ask" ? " selected" : ""}>ask（缺省，需要审批的工具会失败）</option>
       <option value="full"${cfg.runPermission === "full" ? " selected" : ""}>full（认可「在画布上亲手点实跑」等同本会话同意）</option>
     </select>
@@ -522,9 +524,11 @@ export async function apply(ctx: Context) {
       const nextChatSession = /^[A-Za-z0-9_-]{0,80}$/.test(sessionRaw) ? sessionRaw : "";
       const rawLimit = Math.floor(Number(form.get("chatSyncLimit")));
       const nextSyncLimit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 200 ? rawLimit : 6;
-      const nextRunPermission: Config["runPermission"] = form.get("runPermission") === "full" ? "full" : "ask";
+      const permRaw = form.get("runPermission");
+      const nextRunPermission: Config["runPermission"] = permRaw === "full" ? "full" : permRaw === "ask" ? "ask" : undefined;
       cfg = { port: nextPort, canvasScript: script, stopWithSpace, ownerToken: cfg.ownerToken, upstreamUrl: nextUrl,
         chatLinkMode: nextMode, chatLinkSession: nextChatSession, chatSyncLimit: nextSyncLimit, runPermission: nextRunPermission };
+      // 未设置时不写这个键：JSON.stringify 会丢掉 undefined，磁盘上就不会凭空多出一个 ask。
       await ctx.config.save("config.json", cfg);
       note = "设置存下了。端口改动要重启画布才生效。";
     } catch (error) {
@@ -537,7 +541,7 @@ export async function apply(ctx: Context) {
   // 画布前端读这个，决定聊天接到哪个会话。只回模式和会话 id。
   ctx.web.page(chatLinkPath, async (_req: any, res: any) => {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-    res.end(JSON.stringify({ ok: true, mode: cfg.chatLinkMode, sessionId: cfg.chatLinkSession, syncLimit: cfg.chatSyncLimit, runPermission: cfg.runPermission }));
+    res.end(JSON.stringify({ ok: true, mode: cfg.chatLinkMode, sessionId: cfg.chatLinkSession, syncLimit: cfg.chatSyncLimit, runPermission: cfg.runPermission ?? "" }));
   }, { title: "画布聊天接哪个会话", navigation: false });
 
   ctx.logger.info(`思维画布：端口 ${cfg.port || "（没设）"}，连宿主 ${cfg.upstreamUrl || "（没设）"}，随思维空间停止 ${cfg.stopWithSpace ? "开" : "关"}`);
