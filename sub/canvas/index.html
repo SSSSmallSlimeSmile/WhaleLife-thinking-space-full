@@ -1437,8 +1437,10 @@ function flowToSkillSpec(flow){
   const stepIds=new Set(steps.map(node=>node.id));
   const edges=(Array.isArray(flow.edges)?flow.edges:[]).filter(edge=>Array.isArray(edge)&&stepIds.has(edge[0])&&stepIds.has(edge[1]));
   const feedEdges=(Array.isArray(flow.edges)?flow.edges:[]).filter(edge=>Array.isArray(edge)&&edge.length>=3&&!stepIds.has(edge[0])&&publishNonToolIds.has(toolOf(byId.get(edge[0]))?.id));
+  const orderEdges=edges.filter(edge=>!edge[2]||edge[2]==='after');
+  const seqEdges=orderEdges.length?orderEdges:edges;
   const incoming=new Map(),outgoing=new Map();
-  for(const [from,to] of edges){
+  for(const [from,to] of seqEdges){
     if(!(incoming.get(to)||[]).includes(from))incoming.set(to,[...(incoming.get(to)||[]),from]);
     if(!(outgoing.get(from)||[]).includes(to))outgoing.set(from,[...(outgoing.get(from)||[]),to]);
   }
@@ -1467,16 +1469,16 @@ function flowToSkillSpec(flow){
           if(solo&&!byId.has(root)){
             const name=publishParamName(root,used);
             if(!params.some(item=>item.name===name))params.push({name,type:'string',required:true,label:root.slice(0,20)});
-            values[key]='${'+name+'}';
-          }
-          continue;
-        }
+            values[key]='${'+name+'}'; continue; }
+          if(!solo) continue; }
       }
       if(value===undefined||value===null||value==='')continue;
       values[key]=value;
     }
     for(const [from,to,field] of edges.concat(feedEdges)){
       if(to!==id||!field||field==='after')continue;
+        const priorText=typeof values[field]==='string'?values[field]:'';
+        if(priorText&&(priorText.includes('${'+from+'.')||priorText.includes('${'+from+'[')||priorText.includes('${'+from+'}')))continue;
       const source=byId.get(from),sourceTool=toolOf(source);
       if(publishNonToolIds.has(sourceTool?.id)){
         const name=publishParamName(field,used);
