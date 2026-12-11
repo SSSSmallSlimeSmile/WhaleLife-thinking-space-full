@@ -728,9 +728,19 @@ function textLeaves(value: unknown, depth = 0, out: string[] = []): string[] {
 }
 
 function smellBusinessFailure(output: unknown): string | null {
+  // 显式的失败回执（事件节点约定 ok:false）才是最硬的信号。
+  if (record(output) && (output as JsonObject).ok === false) {
+    const first = textLeaves(output)[0];
+    return "工具返回：" + (first ? first.slice(0, 160) : "返回 ok:false，但没写原因");
+  }
   for (const text of textLeaves(output)) {
     if (FAIL_STRONG.test(text)) return "工具返回：" + text.slice(0, 160);
-    if (text.length <= 60 && FAIL_WEAK.test(text)) return "工具返回：" + text.slice(0, 160);
+  }
+  // 通用错误词只在「整段输出本来就是一句话」时才算数：
+  // 结构化数据里的标题、正文常带「拒绝」「错误」这类字（比如视频标题「【拒绝废话】…」），不能当失败。
+  if (typeof output === "string") {
+    const only = output.trim();
+    if (only.length <= 60 && FAIL_WEAK.test(only)) return "工具返回：" + only.slice(0, 160);
   }
   return null;
 }
