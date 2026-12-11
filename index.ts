@@ -2300,7 +2300,9 @@ const catalogByName = async () => {
 const userRunPermission = async (): Promise<PermissionName> => {
   try {
     const saved = JSON.parse(readFileSync(join(here, "sub", "canvas", "data", "config.json"), "utf8"));
-    return saved?.runPermission === "full" ? "full" : "ask";
+    // 只有这一档真被写下来才算数。老用户升级上来时子配置在、但还没有这个字段——
+    // 这时若按默认值算成 ask，他原本的 full 会被悄悄降档，实跑全卡在审批上还看不出原因。
+    if (saved?.runPermission === "full" || saved?.runPermission === "ask") return saved.runPermission;
   } catch { /* 读不到就看下面 */ }
   const current: any = await readSettings().catch(() => null);
   return current?.runPermission === "full" ? "full" : "ask";
@@ -3405,6 +3407,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
   ctx.web.api(pagePath, async (req: any, res: any) => {
     try {
       const form = await readPayload(req);
+      const prevSettings: any = await readSettings().catch(() => null);
       const raw = Math.floor(Number(form.get("maxSteps")));
       const rawUrl = (form.get("spaceUrl") ?? "").trim();
       await ctx.config.save(settingsFile, {
@@ -3418,7 +3421,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         autoSaveOrganized: form.get("autoSaveOrganized") === "on",
         observeHands: form.get("observeHands") === "on",
         allowRiskyChains: form.get("allowRiskyChains") === "on",
-        runPermission: form.get("runPermission") === "full" ? "full" : "ask",
+        runPermission: prevSettings?.runPermission === "full" ? "full" : "ask",
         learnOnRequest: form.get("learnOnRequest") === "on",
         triggerPhrase: (() => { const v = String(form.get("triggerPhrase") ?? "").trim(); return v ? v.slice(0, 80) : defaultTriggerPhrase; })(),
         chatLinkMode: (() => { const v = String(form.get("chatLinkMode") ?? ""); return v === "session" || v === "none" ? v : "current"; })(),
