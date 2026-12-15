@@ -45,6 +45,7 @@ function executorFor(tool: string, args: unknown): string {
   if (tool === "codex_run" || tool === "codex_tail") return "codex";
   if (tool === "antigravity_run") return "antigravity";
   if (tool === "dsh_run") return "dsh";
+  if (tool === "workbuddy_run") return "workbuddy";
   if (tool.startsWith("hands_")) return "hands";
   return "self";
 }

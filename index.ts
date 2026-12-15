@@ -3675,7 +3675,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
         executionsDir,
         sessionsDir: resolve(here, "..", "..", "memory", "sessions"),
         codexRunsDir: join(agentsSub, "codex", "data", "runs"),
-        agentsDir: [join(agentsSub, "marvis", "data", "live"), join(agentsSub, "antigravity", "data", "live"), join(agentsSub, "dsh", "data", "live")],
+        agentsDir: [join(agentsSub, "marvis", "data", "live"), join(agentsSub, "antigravity", "data", "live"), join(agentsSub, "dsh", "data", "live"), join(agentsSub, "workbuddy", "data", "live")],
         now: Date.now(),
       });
       const stale = items.filter(item => item.stale).length;
