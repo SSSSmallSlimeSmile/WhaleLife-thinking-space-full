@@ -11,8 +11,8 @@ type LiveOptions = {
   sessionsDir: string;
   /** codex 插件的 data/runs：每次运行一个目录，meta.json 里有 started / ended / pid。 */
   codexRunsDir: string;
-  /** codex 插件的 data/live：marvis / antigravity 这类同步调用的临时登记，跑完就删。 */
-  agentsDir: string;
+  /** Marvis 和 Antigravity 各自的 data/live，兼容单个临时登记目录。 */
+  agentsDir: string | string[];
   now: number;
 };
 
@@ -44,6 +44,7 @@ function executorFor(tool: string, args: unknown): string {
   if (tool === "mcp_call" && /marvis_run|agent\.run/.test(JSON.stringify(args) ?? "")) return "marvis";
   if (tool === "codex_run" || tool === "codex_tail") return "codex";
   if (tool === "antigravity_run") return "antigravity";
+  if (tool === "dsh_run") return "dsh";
   if (tool.startsWith("hands_")) return "hands";
   return "self";
 }
@@ -200,8 +201,12 @@ async function readCodexRuns(dir: string, now: number): Promise<LiveItem[]> {
   return items;
 }
 
-/** marvis_run / antigravity_run 是同步等结果，中途不落盘。codex 插件起手写一条登记，结束删掉。 */
-async function readAgents(dir: string, now: number): Promise<LiveItem[]> {
+/** marvis_run / antigravity_run 是同步等结果，中途不落盘。各子插件起手写一条登记，结束删掉。 */
+async function readAgents(dir: string | string[], now: number): Promise<LiveItem[]> {
+  if (Array.isArray(dir)) {
+    const groups = await Promise.all(dir.map(path => readAgents(path, now)));
+    return groups.flat();
+  }
   const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
     if (error.code === "ENOENT") return [];
     throw error;
@@ -224,7 +229,7 @@ async function readAgents(dir: string, now: number): Promise<LiveItem[]> {
 }
 
 /** 同一个人、几乎同一时刻的两条登记，是同一件事的两个来源：
- *  event_dispatch 自己写任务表，codex 插件又为 marvis/antigravity 写一条临时登记。
+ *  event_dispatch 自己写任务表，Marvis 和 Antigravity 子插件也会各自写临时登记。
  *  合并成一条，保留任务表那条（id 以 t- 开头，能带 step / wish）。 */
 const canonicalExec = (name: string) => (
   { "小马": "marvis", "前辈": "codex", "Gemini": "antigravity", "本机手": "hands", "勘": "self", "勘·跑": "hands", "勘·想": "self" } as Record<string, string>

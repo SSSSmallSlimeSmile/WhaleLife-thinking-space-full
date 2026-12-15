@@ -2457,7 +2457,7 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
           const runId = fired && typeof fired.run_id === "string" ? fired.run_id : "";
           if (!runId) return out(false, "", "codex_run 没回 run_id：" + JSON.stringify(fired ?? hit ?? null).slice(0, 300));
           // 它是另一个进程，不回调这边，只能轮询它自己的 runs 目录：meta 的 ended，或者收尾才写的 last.txt。
-          const runDir = resolve(here, "..", "codex", "data", "runs", runId);
+          const runDir = resolve(here, "..", "agents", "sub", "codex", "data", "runs", runId);
           const lastPath = join(runDir, "last.txt");
           const deadline = Date.now() + seconds * 1000;
           while (Date.now() < deadline) {
@@ -3669,13 +3669,13 @@ function hintsFor(items: { id: string; name: string }[], stats: Record<string, S
     };
     if (String(req.method ?? "GET").toUpperCase() !== "GET") return sendJson(405, { ok: false, error: "只支持 GET。" });
     try {
-      const codexData = resolve(here, "..", "codex", "data");
+      const agentsSub = resolve(here, "..", "agents", "sub");
       const { items } = await buildLive({
         tasksPath: join(here, "data", "tasks.json"),
         executionsDir,
         sessionsDir: resolve(here, "..", "..", "memory", "sessions"),
-        codexRunsDir: join(codexData, "runs"),
-        agentsDir: join(codexData, "live"),
+        codexRunsDir: join(agentsSub, "codex", "data", "runs"),
+        agentsDir: [join(agentsSub, "marvis", "data", "live"), join(agentsSub, "antigravity", "data", "live"), join(agentsSub, "dsh", "data", "live")],
         now: Date.now(),
       });
       const stale = items.filter(item => item.stale).length;
