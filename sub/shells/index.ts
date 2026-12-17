@@ -191,7 +191,7 @@ export async function apply(ctx: Context) {
           label: typeof item.label === "string" && item.label.trim() ? item.label : item.skillId,
           danger: (item.danger === "full" || item.danger === "safe" ? item.danger : "ask") as Danger,
           requiredPermission: declaredDanger(item.requiredPermission),
-          approval: item.approval === "full" ? "full" : "ask",
+          approval: (item.approval === "full" ? "full" : "ask") as "ask" | "full",
           skillRevision: Number.isInteger(item.skillRevision) ? item.skillRevision : 0,
           enabled: item.enabled !== false,
           addedAt: typeof item.addedAt === "string" ? item.addedAt : new Date().toISOString(),

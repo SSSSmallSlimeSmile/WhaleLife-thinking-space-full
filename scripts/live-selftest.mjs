@@ -16,6 +16,8 @@ try {
     tasksPath: join(directory, "tasks.json"),
     executionsDir: join(directory, "executions"),
     sessionsDir: join(directory, "sessions"),
+    codexRunsDir: join(directory, "codex-runs"),
+    agentsDir: join(directory, "agents"),
     now,
   };
   const read = async () => (await buildLive(options)).items;
@@ -43,7 +45,7 @@ try {
   await archive("main", "first", [
     row("tool_start", { call: "same", tool: "hands_node" }, 1),
     row("tool_start", { call: "same", tool: "mcp_call", arguments: { name: "agent.run" } }),
-  ]);
+  ], 2_000);
   const repeated = await read();
   assert.equal(repeated.length, 1);
   assert.equal(repeated[0].executor, "marvis");
@@ -52,7 +54,7 @@ try {
 
   await writeTasks([
     { id: "old", status: "running", startedAt: now - 500_000, updatedAt: now - 300_001 },
-    { id: "edge", status: "running", startedAt: now - 500_000, updatedAt: now - 300_000 },
+    { id: "edge", status: "running", startedAt: now - 400_000, updatedAt: now - 300_000 },
     { id: "ended", status: "done", startedAt: now },
   ]);
   await archive("main", "old", [row("tool_start", { call: "old-tool", tool: "hands_node" }, 300_001)], 1_000);
@@ -73,20 +75,20 @@ try {
     row("tool_start", { call: "finished", tool: "codex_run" }),
     row("model_start", { round: 1 }),
     row("finish", {}),
-  ], 2);
+  ], 5_000);
   await archive("second", "active", [
     row("tool_start", { call: "paired", tool: "antigravity_run" }),
     row("tool_result", { call: "paired" }),
     row("model_start", { round: 1 }),
     row("model_start", { round: 2, retry: "protocol" }),
     row("model_result", { round: 1 }),
-  ], 1);
+  ], 1_000);
   await archive("third", "tail", [
     row("tool_start", { call: "outside-tail", tool: "hands_node" }),
     ...Array(199).fill(row("context", {})),
-    row("tool_start", { call: "inside-tail", tool: "codex_tail" }),
-  ], 3);
-  await archive("fourth", "oldest", [row("tool_start", { call: "outside-sessions", tool: "hands_node" })], 4);
+    row("tool_start", { call: "inside-tail", tool: "codex_tail" }, 30_000),
+  ], 3_000);
+  await archive("fourth", "oldest", [row("tool_start", { call: "outside-sessions", tool: "hands_node" })], 13_000);
   const active = await read();
   assert.deepEqual(active.filter(item => item.kind === "model").map(item => item.executor), ["self"]);
   assert.deepEqual(active.filter(item => item.kind === "tool").map(item => item.id).sort(), ["inside-tail", "old-tool"]);
